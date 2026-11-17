@@ -1,7 +1,16 @@
 #![allow(unused_imports)]
+use anyhow::Result;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
+
+// use r::resp2::{self, Frame};
+extern crate resp;
+use resp::{Decoder, Value, encode, encode_slice};
+
+use bytes::Bytes;
+use std::io::{self, BufRead, BufReader};
+
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
@@ -13,14 +22,25 @@ fn main() {
     for stream in listener.incoming() {
         match stream {
             Ok(mut _stream) => {
-                thread::spawn( move || {
-                    let mut buf = [0; 512];
+                thread::spawn(move || {
+                    // let mut buf = [0; 512];
                     loop {
-                        let bytes_read = _stream.read(&mut buf).unwrap();
-                        if bytes_read == 0 {
+                        let buf_reader = BufReader::new(&mut _stream);
+                        let mut decoder = Decoder::new(buf_reader);
+
+                        let resp = if let Ok(val) = decoder.decode() {
+                            let (command, args) =
+                                extract_command(val).unwrap();
+                            match command.as_str() {
+                                "ping" => Value::String("PONG".to_string()),
+                                "echo" => args.first().unwrap().clone(),
+                                _ => break,
+                            }
+                        } else {
                             break;
-                        }
-                        _stream.write_all(b"+PONG\r\n").unwrap();
+                        };
+                        let enc = encode(&resp);
+                        _stream.write_all(&enc).unwrap();
                     }
                 });
                 println!("accepted new connection");
@@ -29,5 +49,22 @@ fn main() {
                 println!("error: {}", e);
             }
         }
+    }
+}
+
+fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
+    match value {
+        Value::Array(a) => Ok((
+            unpack_bulk_str(a.first().unwrap().clone())?,
+            a.into_iter().skip(1).collect(),
+        )),
+        _ => Err(anyhow::anyhow!("Unexpected command format")),
+    }
+}
+
+fn unpack_bulk_str(value: Value) -> Result<String> {
+    match value {
+        Value::Bulk(s) => Ok(s),
+        _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
     }
 }
