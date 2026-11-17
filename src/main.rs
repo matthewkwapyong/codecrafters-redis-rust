@@ -33,8 +33,8 @@ fn main() {
                             let (command, args) = extract_command(val).unwrap();
                         	println!("{:?} {:?}",command,args);
                             match command.as_str() {
-                                "ping" => Value::String("PONG".to_string()),
-                                "echo" => args.first().unwrap().clone(),
+                                "PING" => Value::String("PONG".to_string()),
+                                "ECHO" => args.first().unwrap().clone(),
                                 _ => break,
                             }
                         } else {
