@@ -23,14 +23,14 @@ fn main() {
         match stream {
             Ok(mut _stream) => {
                 thread::spawn(move || {
-                    // let mut buf = [0; 512];
+                    println!("accepted new connection");
                     loop {
                         let buf_reader = BufReader::new(&mut _stream);
                         let mut decoder = Decoder::new(buf_reader);
 
                         let resp = if let Ok(val) = decoder.decode() {
-                            let (command, args) =
-                                extract_command(val).unwrap();
+                        	println!("{:?}",val);
+                            let (command, args) = extract_command(val).unwrap();
                             match command.as_str() {
                                 "ping" => Value::String("PONG".to_string()),
                                 "echo" => args.first().unwrap().clone(),
@@ -43,7 +43,6 @@ fn main() {
                         _stream.write_all(&enc).unwrap();
                     }
                 });
-                println!("accepted new connection");
             }
             Err(e) => {
                 println!("error: {}", e);
