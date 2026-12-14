@@ -96,7 +96,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                                 _ => break,
                             };
 
-                            STORE.insert(k, Entry::new(v, None));
+                            STORE.insert(k, Entry::new(v, expires_at));
                             Value::String("OK".to_string())
                         } else {
                             Value::Error("ERR invalid key or value type".to_string())
