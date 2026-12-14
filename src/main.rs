@@ -63,18 +63,14 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 "SET" => {
                     if let (Some(key), Some(data)) = (args.first().cloned(), args.get(1).cloned()) {
                         if let (Some(k), Some(v)) = (resp_to_bytes(key), resp_to_bytes(data)) {
-                            println!("{:?}", args);
-                            
+
                             let expires_at = match (args.get(2), args.get(3)) {
                                 (Some(opt), Some(val)) => {
                                     let opt_str = resp_to_string(opt.clone())
                                         .unwrap_or_default()
                                         .to_uppercase();
-                                    
-                                    println!("21 {}",opt_str);
-                                    let amount: u64 = 0;
 
-                                    let parsed = match resp_to_string(val.clone())
+                                    let parsed_amount = match resp_to_string(val.clone())
                                         .ok()
                                         .and_then(|s| s.parse::<u64>().ok())
                                     {
@@ -84,11 +80,10 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                                             break;
                                         }
                                     };
-                                    println!("21 {}",parsed);
 
                                     let duration = match opt_str.as_str() {
-                                        "EX" => Duration::from_secs(amount),
-                                        "PX" => Duration::from_millis(amount),
+                                        "EX" => Duration::from_secs(parsed_amount),
+                                        "PX" => Duration::from_millis(parsed_amount),
                                         // _ => return 	Value::Error("ERR syntax error".to_string()),
                                         _ => break,
                                         // break;
@@ -117,8 +112,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                             let expired = val
                                 .expires_at
                                 .map_or(false, |expires| expires <= Instant::now());
-                            println!("{}", expired);
-                            println!("{:?}", val.expires_at,);
+
                             if expired {
                                 Value::Null
                             } else {
