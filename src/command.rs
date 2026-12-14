@@ -18,7 +18,7 @@ pub enum Command {
     ECHO(Value),
     SET(Bytes, Entry),
     GET(Value),
-    OK,
+    RPUSH(Bytes, Vec<Bytes>),
 }
 
 impl Command {
@@ -65,6 +65,24 @@ impl Command {
                         ));
                     }
                     Err(anyhow::anyhow!("ERR invalid key or value type".to_string()))
+                }
+                "RPUSH" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    let values: Vec<Value> = args.into_iter().skip(1).collect();
+                    if values.is_empty() {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'rpush' command"
+                        ));
+                    }
+                    let vals: Vec<Bytes> = values
+                        .iter()
+                        .map(|s| resp_to_bytes(s.clone()))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid value type"))?;
+
+                    return Ok(Command::RPUSH(key, vals));
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
