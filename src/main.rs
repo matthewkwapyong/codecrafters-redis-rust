@@ -79,6 +79,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                     RPUSH(key, val) => {
                         let mut vec = LIST.entry(Bytes::copy_from_slice(&key)).or_default();
                         vec.extend(val.iter().map(|x| Bytes::copy_from_slice(x)));
+                        println!("{:?}",vec.value());
                         Value::Integer(vec.len() as i64)
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
