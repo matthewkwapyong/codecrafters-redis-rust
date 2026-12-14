@@ -109,12 +109,10 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                     let k = args.first().unwrap().clone();
                     let v = match STORE.get(&resp_to_bytes(k).unwrap()) {
                         Some(val) => {
-                        
                             let expired = val
                                 .expires_at
                                 .map_or(false, |expires| expires <= Instant::now());
-                            println!("{}",expired);
-                            println!("{:?}",val.expires_at,);
+
                             if expired {
                                 Value::Null
                             } else {
