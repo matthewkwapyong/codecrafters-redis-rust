@@ -63,6 +63,8 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 "SET" => {
                     if let (Some(key), Some(data)) = (args.first().cloned(), args.get(1).cloned()) {
                         if let (Some(k), Some(v)) = (resp_to_bytes(key), resp_to_bytes(data)) {
+                            println!("{:?}", args);
+                            
                             let expires_at = match (args.get(2), args.get(3)) {
                                 (Some(opt), Some(val)) => {
                                     let opt_str = resp_to_string(opt.clone())
@@ -112,7 +114,8 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                             let expired = val
                                 .expires_at
                                 .map_or(false, |expires| expires <= Instant::now());
-
+                            println!("{}", expired);
+                            println!("{:?}", val.expires_at,);
                             if expired {
                                 Value::Null
                             } else {
