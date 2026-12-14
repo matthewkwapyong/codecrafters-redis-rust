@@ -112,6 +112,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                             let expired = val
                                 .expires_at
                                 .map_or(false, |expires| expires <= Instant::now());
+                            println!("{}",expired);
                             if expired {
                                 Value::Null
                             } else {
