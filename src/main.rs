@@ -84,6 +84,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                                             break;
                                         }
                                     };
+                                    println!("21 {}",parsed);
 
                                     let duration = match opt_str.as_str() {
                                         "EX" => Duration::from_secs(amount),
