@@ -70,7 +70,7 @@ impl Command {
                     let key = resp_to_bytes(args[1].clone())
                         .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
 
-                    let values: Vec<Value> = args.into_iter().skip(1).collect();
+                    let values: Vec<Value> = args.into_iter().skip(2).collect();
                     if values.is_empty() {
                         return Err(anyhow::anyhow!(
                             "ERR wrong number of arguments for 'rpush' command"
