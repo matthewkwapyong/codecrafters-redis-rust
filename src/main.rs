@@ -14,8 +14,18 @@ use std::io::{self, BufRead, BufReader};
 
 use dashmap::DashMap;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
-static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
+struct Entry {
+    value: Bytes,
+    expires_at: Option<Instant>,
+}
+impl Entry {
+    fn new(value: Bytes, expires_at: Option<Instant>) -> Self {
+        Self { value, expires_at }
+    }
+}
+static STORE: LazyLock<DashMap<Bytes, Entry>> = LazyLock::new(DashMap::new);
 
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -53,7 +63,40 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 "SET" => {
                     if let (Some(key), Some(data)) = (args.first().cloned(), args.get(1).cloned()) {
                         if let (Some(k), Some(v)) = (resp_to_bytes(key), resp_to_bytes(data)) {
-                            STORE.insert(k, v);
+                            let expires_at = match (args.get(2), args.get(3)) {
+                                (Some(opt), Some(val)) => {
+                                    let opt_str = resp_to_string(opt.clone())
+                                        .unwrap_or_default()
+                                        .to_uppercase();
+                                    let amount: u64 = 0;
+
+                                    let parsed = match resp_to_string(val.clone())
+                                        .ok()
+                                        .and_then(|s| s.parse::<u64>().ok())
+                                    {
+                                        Some(n) if n > 0 => n,
+                                        _ => {
+                                            // return Value::Error("ERR invalid expire time in 'set' command".to_string());
+                                            break;
+                                        }
+                                    };
+
+                                    let duration = match opt_str.as_str() {
+                                        "EX" => Duration::from_secs(amount),
+                                        "PX" => Duration::from_millis(amount),
+                                        // _ => return 	Value::Error("ERR syntax error".to_string()),
+                                        _ => break,
+                                        // break;
+                                    };
+
+                                    Some(Instant::now() + duration)
+                                }
+                                (None, None) => None,
+                                // _ => return Value::Error("ERR syntax error".to_string()),
+                                _ => break,
+                            };
+
+                            STORE.insert(k, Entry::new(v, None));
                             Value::String("OK".to_string())
                         } else {
                             Value::Error("ERR invalid key or value type".to_string())
@@ -64,10 +107,20 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 }
                 "GET" => {
                     let k = args.first().unwrap().clone();
-                    match STORE.get(&resp_to_bytes(k).unwrap()) {
-                        Some(val) => Value::BufBulk(val.to_vec()),
+                    let v = match STORE.get(&resp_to_bytes(k).unwrap()) {
+                        Some(val) => {
+                            let expired = val
+                                .expires_at
+                                .map_or(false, |expires| expires <= Instant::now());
+                            if expired {
+                                Value::Null
+                            } else {
+                                Value::BufBulk(val.value.to_vec())
+                            }
+                        }
                         None => Value::Null,
-                    }
+                    };
+                    v
                 }
                 _ => break,
             }
@@ -91,6 +144,13 @@ fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
 fn unpack_bulk_str(value: Value) -> Result<String> {
     match value {
         Value::Bulk(s) => Ok(s),
+        _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
+    }
+}
+fn resp_to_string(value: Value) -> Result<String> {
+    match value {
+        Value::Bulk(s) => Ok(s),
+        Value::String(s) => Ok(s),
         _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
     }
 }
