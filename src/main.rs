@@ -70,6 +70,8 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                                     let opt_str = resp_to_string(opt.clone())
                                         .unwrap_or_default()
                                         .to_uppercase();
+                                    
+                                    println!("21 {}",opt_str);
                                     let amount: u64 = 0;
 
                                     let parsed = match resp_to_string(val.clone())
