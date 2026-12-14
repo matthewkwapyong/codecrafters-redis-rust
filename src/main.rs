@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 use tokio::net::TcpStream;
+mod command;
+use command::{Command, Command::*, Entry};
 
 // use r::resp2::{self, Frame};
 extern crate resp;
@@ -15,16 +17,9 @@ use std::io::{self, BufRead, BufReader};
 use dashmap::DashMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-#[derive(Debug)]
-struct Entry {
-    value: Bytes,
-    expires_at: Option<Instant>,
-}
-impl Entry {
-    fn new(value: Bytes, expires_at: Option<Instant>) -> Self {
-        Self { value, expires_at }
-    }
-}
+
+use crate::command::Command::PING;
+
 static STORE: LazyLock<DashMap<Bytes, Entry>> = LazyLock::new(DashMap::new);
 
 fn main() {
@@ -56,6 +51,38 @@ fn handle_connection(mut stream: std::net::TcpStream) {
         let mut decoder = Decoder::new(buf_reader);
 
         let resp = if let Ok(val) = decoder.decode() {
+            let val = match Command::extract_command(val) {
+                Ok(command) => match command {
+                    PING => Value::String("PONG".to_string()),
+                    ECHO(val) => val,
+                    GET(key) => {
+                        let v = match STORE.get(&resp_to_bytes(key).unwrap()) {
+                            Some(val) => {
+                                let expired = val
+                                    .expires_at
+                                    .map_or(false, |expires| expires <= Instant::now());
+                                if expired {
+                                    Value::Null
+                                } else {
+                                    Value::BufBulk(val.value.to_vec())
+                                }
+                            }
+                            None => Value::Null,
+                        };
+                        v
+                    }
+                    SET(k, v) => {
+                        STORE.insert(k, v);
+                        Value::String("OK".to_string())
+                    }
+                    _ => panic!("")
+                },
+                Err(err) => {
+               	panic!("")
+                }
+                
+            };
+
             let (command, args) = extract_command(val).unwrap();
             match command.as_str() {
                 "PING" => Value::String("PONG".to_string()),
@@ -63,7 +90,6 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 "SET" => {
                     if let (Some(key), Some(data)) = (args.first().cloned(), args.get(1).cloned()) {
                         if let (Some(k), Some(v)) = (resp_to_bytes(key), resp_to_bytes(data)) {
-
                             let expires_at = match (args.get(2), args.get(3)) {
                                 (Some(opt), Some(val)) => {
                                     let opt_str = resp_to_string(opt.clone())
