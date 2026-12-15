@@ -81,6 +81,13 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         vec.extend(val);
                         Value::Integer(vec.len() as i64)
                     }
+                    LPUSH(key, val) => {
+                        let mut vec = LIST.entry(key).or_default();
+                        for v in val {
+                            vec.insert(0, v);
+                        }
+                        Value::Integer(vec.len() as i64)
+                    }
                     LRANGE { key, start, end } => 'arm: {
                         let Some(list) = LIST.get(&key) else {
                             break 'arm Value::Array(Vec::new());

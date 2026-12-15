@@ -13,6 +13,7 @@ pub enum Command {
     },
     GET(Value),
     RPUSH(Bytes, Vec<Bytes>),
+    LPUSH(Bytes, Vec<Bytes>),
     LRANGE {
         key: Bytes,
         start: isize,
@@ -78,11 +79,31 @@ impl Command {
 
                     return Ok(Command::RPUSH(key, vals));
                 }
+                "LPUSH" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    let values: Vec<Value> = args.into_iter().skip(2).collect();
+                    if values.is_empty() {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'lpush' command"
+                        ));
+                    }
+                    let vals: Vec<Bytes> = values
+                        .iter()
+                        .map(|s| resp_to_bytes(s.clone()))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid value type"))?;
+
+                    return Ok(Command::LPUSH(key, vals));
+                }
                 "LRANGE" => {
                     // let arg = args.into_iter().skip(1).collect();
-                    let (Some(key), Some(start), Some(end)) =
-                        (resp_to_bytes(args[1].clone()), args.get(2).cloned(), args.get(3).cloned())
-                    else {
+                    let (Some(key), Some(start), Some(end)) = (
+                        resp_to_bytes(args[1].clone()),
+                        args.get(2).cloned(),
+                        args.get(3).cloned(),
+                    ) else {
                         return Err(anyhow::anyhow!(
                             "ERR wrong number of arguments for 'LRANGE' command".to_string(),
                         ));
@@ -90,11 +111,7 @@ impl Command {
                     let start = resp_to_string(&start)?.parse::<isize>()?;
                     let end = resp_to_string(&end)?.parse::<isize>()?;
 
-                    return Ok(Command::LRANGE {
-                        key,
-                        start,
-                        end,
-                    });
+                    return Ok(Command::LRANGE { key, start, end });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
