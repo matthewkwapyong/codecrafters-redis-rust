@@ -42,10 +42,11 @@ impl Command {
                     if let (Some(k), Some(v)) =
                         (resp_to_bytes(key.clone()), resp_to_bytes(data.clone()))
                     {
-                        let expires_at = match (args.get(2), args.get(3)) {
+                        let expires_at = match (args.get(3), args.get(4)) {
                             (Some(opt), Some(val)) => {
                                 let opt_str = resp_to_string(&opt.clone()).unwrap().to_uppercase();
                                 let num = resp_to_string(&val)?.parse::<u64>()?;
+                                
                                 let duration = match opt_str.as_str() {
                                     "EX" => Duration::from_secs(num),
                                     "PX" => Duration::from_millis(num),
@@ -86,6 +87,7 @@ impl Command {
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
+            return a;
         }
         Err(anyhow::anyhow!("err"))
     }
