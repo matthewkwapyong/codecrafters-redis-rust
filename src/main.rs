@@ -129,12 +129,12 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             LIST.remove(&key);
                             break 'arm Value::Null;
                         }
-
+                    
                         if let Some(num) = num {
                             let mut v = vec![];
-                            for i in 0..num {
-                                let val = list.remove(i);
-                                v.push(Value::BufBulk(val.to_vec()))
+                            for _ in 0..num.min(list.len()) {
+                                let val = list.remove(0);
+                                v.push(Value::BufBulk(val.to_vec()));
                             }
                             if list.is_empty() {
                                 drop(list);
