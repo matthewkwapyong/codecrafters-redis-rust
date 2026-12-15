@@ -132,7 +132,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
                         if let Some(num) = num {
                             let mut v = vec![];
-                            for i in 0..=num {
+                            for i in 0..num {
                                 let val = list.remove(i);
                                 v.push(Value::BufBulk(val.to_vec()))
                             }
