@@ -57,29 +57,16 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                 Ok(command) => match command {
                     PING => Value::String("PONG".to_string()),
                     ECHO(val) => val,
-                    GET(key) => {
-                        println!("{:?}", key);
-                        let v = match STORE.get(&resp_to_bytes(key).unwrap()) {
-                            Some(val) => {
-                                let expired = val
-                                    .expires_at
-                                    .map_or(false, |expires| expires <= Instant::now());
-                                if expired {
-                                    Value::Null
-                                } else {
-                                    Value::BufBulk(val.value.to_vec())
-                                }
-                            }
-                            None => Value::Null,
-                        };
-                        v
-                    }
+                    GET(key) => STORE
+                        .get(&resp_to_bytes(key).unwrap())
+                        .map(|t| Value::BufBulk(t.to_vec()))
+                        .unwrap_or(Value::Null),
                     SET { key, value, ex, px } => {
                         STORE.insert(key.clone(), value.clone());
                         let d = ex
                             .map(|t| Duration::from_secs(t))
                             .or(px.map(|t| Duration::from_millis(t)));
-                        
+
                         if let Some(ttl) = d {
                             dbg!(&ttl);
                             tokio::spawn(async move {
