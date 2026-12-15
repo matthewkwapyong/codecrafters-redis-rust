@@ -22,7 +22,7 @@ impl Command {
             let command = unpack_bulk_str(&args[0]).unwrap();
             let a = match command.as_str() {
                 "PING" => Ok(Command::PING),
-                "ECHO" => Ok(Command::ECHO(args[2].clone())),
+                "ECHO" => Ok(Command::ECHO(args[1].clone())),
                 "GET" => {
                     let k = args[1].clone();
                     Ok(Command::GET(k))
