@@ -95,7 +95,12 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         if s >= len || e < 0 || s > e {
                             break 'arm Value::Array(Vec::new());
                         }
-
+                        if s < 0 {
+                            s = 0;
+                        }
+                        if e >= len {
+                            e = len - 1;
+                        }
                         // Slice only the needed subrange before allocating Value::BufBulk
                         let items = list[(s as usize)..=(e as usize)]
                             .iter()
