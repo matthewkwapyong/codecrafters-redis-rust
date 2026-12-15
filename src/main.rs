@@ -89,7 +89,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             .map(|t| Value::BufBulk(t.to_vec()))
                             .collect();
                         if vec.len() == 0 || start >= vec.len() || start > end {
-                            break 'arm Value::Array(vec);
+                            break 'arm Value::Array(Vec::new());
                         } else if end >= vec.len() {
                             let v = vec[start..].to_vec();
                             break 'arm Value::Array(v);
