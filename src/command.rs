@@ -14,6 +14,7 @@ pub enum Command {
     GET(Value),
     RPUSH(Bytes, Vec<Bytes>),
     LPUSH(Bytes, Vec<Bytes>),
+    LLEN(Bytes),
     LRANGE {
         key: Bytes,
         start: isize,
@@ -96,6 +97,12 @@ impl Command {
                         .ok_or_else(|| anyhow::anyhow!("ERR invalid value type"))?;
 
                     return Ok(Command::LPUSH(key, vals));
+                }
+                "LLEN" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    return Ok(Command::LLEN(key));
                 }
                 "LRANGE" => {
                     // let arg = args.into_iter().skip(1).collect();
