@@ -82,21 +82,27 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         Value::Integer(vec.len() as i64)
                     }
                     LRANGE { key, start, end } => 'arm: {
-                        let vec: Vec<Value> = LIST
-                            .entry(key)
-                            .or_default()
-                            .iter()
-                            .map(|t| Value::BufBulk(t.to_vec()))
-                            .collect();
-                        if vec.len() == 0 || start >= vec.len() || start > end {
+                        let Some(list) = LIST.get(&key) else {
                             break 'arm Value::Array(Vec::new());
-                        } else if end >= vec.len() {
-                            let v = vec[start..].to_vec();
-                            break 'arm Value::Array(v);
-                        } else {
-                            let v = vec[start..=end].to_vec();
-                            break 'arm Value::Array(v);
+                        };
+                        let len = list.len() as isize;
+                        if len == 0 {
+                            break 'arm Value::Array(Vec::new());
                         }
+
+                        let mut s = if start < 0 { len + start } else { start };
+                        let mut e = if end < 0 { len + end } else { end };
+                        if s >= len || e < 0 || s > e {
+                            break 'arm Value::Array(Vec::new());
+                        }
+
+                        // Slice only the needed subrange before allocating Value::BufBulk
+                        let items = list[(s as usize)..=(e as usize)]
+                            .iter()
+                            .map(|b| Value::BufBulk(b.to_vec()))
+                            .collect();
+
+                        Value::Array(items)
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },

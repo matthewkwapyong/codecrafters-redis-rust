@@ -15,8 +15,8 @@ pub enum Command {
     RPUSH(Bytes, Vec<Bytes>),
     LRANGE {
         key: Bytes,
-        start: usize,
-        end: usize,
+        start: isize,
+        end: isize,
     },
 }
 
@@ -87,8 +87,8 @@ impl Command {
                             "ERR wrong number of arguments for 'LRANGE' command".to_string(),
                         ));
                     };
-                    let start = resp_to_string(&start)?.parse::<usize>()?;
-                    let end = resp_to_string(&end)?.parse::<usize>()?;
+                    let start = resp_to_string(&start)?.parse::<isize>()?;
+                    let end = resp_to_string(&end)?.parse::<isize>()?;
 
                     return Ok(Command::LRANGE {
                         key,
