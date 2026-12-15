@@ -1,7 +1,6 @@
 use anyhow::Result;
 use bytes::Bytes;
-use resp::{Value};
-
+use resp::Value;
 
 pub enum Command {
     PING,
@@ -14,6 +13,11 @@ pub enum Command {
     },
     GET(Value),
     RPUSH(Bytes, Vec<Bytes>),
+    LRANGE {
+        key: Bytes,
+        start: usize,
+        end: usize,
+    },
 }
 
 impl Command {
@@ -73,6 +77,24 @@ impl Command {
                         .ok_or_else(|| anyhow::anyhow!("ERR invalid value type"))?;
 
                     return Ok(Command::RPUSH(key, vals));
+                }
+                "LRANGE" => {
+                    // let arg = args.into_iter().skip(1).collect();
+                    let (Some(key), Some(start), Some(end)) =
+                        (resp_to_bytes(args[1].clone()), args.get(2).cloned(), args.get(3).cloned())
+                    else {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'LRANGE' command".to_string(),
+                        ));
+                    };
+                    let start = resp_to_string(&start)?.parse::<usize>()?;
+                    let end = resp_to_string(&end)?.parse::<usize>()?;
+
+                    return Ok(Command::LRANGE {
+                        key,
+                        start,
+                        end,
+                    });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
