@@ -82,21 +82,18 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         Value::Integer(vec.len() as i64)
                     }
                     LRANGE { key, start, end } => 'arm: {
-                        let vec = LIST.entry(key).or_default();
+                        let vec: Vec<Value> = LIST
+                            .entry(key)
+                            .or_default()
+                            .iter()
+                            .map(|t| Value::BufBulk(t.to_vec()))
+                            .collect();
                         if vec.len() == 0 || start >= vec.len() || start > end {
-                            break 'arm Value::NullArray;
+                            break 'arm Value::Array(vec);
                         } else if end >= vec.len() {
-                            let v = vec[start..]
-                                .iter()
-                                .map(|t| Value::BufBulk(t.to_vec()))
-                                .collect();
-                            break 'arm Value::Array(v);
+                            break 'arm Value::Array(vec);
                         } else {
-                            let v = vec[start..=end]
-                                .iter()
-                                .map(|t| Value::BufBulk(t.to_vec()))
-                                .collect();
-                            break 'arm Value::Array(v);
+                            break 'arm Value::Array(vec);
                         }
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
