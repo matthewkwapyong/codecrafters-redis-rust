@@ -24,7 +24,8 @@ use crate::command::Command::PING;
 static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
 static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
 
-fn main() {
+#[tokio::main]
+async fn main() -> Result<()> {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
 
@@ -44,6 +45,7 @@ fn main() {
             }
         }
     }
+    Ok(())
 }
 
 fn handle_connection(mut stream: std::net::TcpStream) {
