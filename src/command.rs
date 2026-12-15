@@ -3,20 +3,21 @@ use bytes::Bytes;
 use resp::{Decoder, Value, encode, encode_slice};
 use std::time::{Duration, Instant};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Entry {
     pub value: Bytes,
     pub expires_at: Option<Instant>,
 }
-impl Entry {
-    pub fn new(value: Bytes, expires_at: Option<Instant>) -> Self {
-        Self { value, expires_at }
-    }
-}
+
 pub enum Command {
     PING,
     ECHO(Value),
-    SET(Bytes, Entry),
+    SET {
+        key: Bytes,
+        value: Bytes,
+        ex: Option<u64>,
+        px: Option<u64>,
+    },
     GET(Value),
     RPUSH(Bytes, Vec<Bytes>),
 }
@@ -29,8 +30,8 @@ impl Command {
                 "PING" => Ok(Command::PING),
                 "ECHO" => Ok(Command::ECHO(args[2].clone())),
                 "GET" => {
-                    let k = args.first().unwrap().clone();
-                    Ok(Command::GET((k)))
+                    let k = args[1].clone();
+                    Ok(Command::GET(k))
                 }
                 "SET" => {
                     // let arg = args.into_iter().skip(1).collect();
@@ -39,31 +40,25 @@ impl Command {
                             "ERR wrong number of arguments for 'set' command".to_string(),
                         ));
                     };
-                    if let (Some(k), Some(v)) =
+
+                    if let (Some(key), Some(value)) =
                         (resp_to_bytes(key.clone()), resp_to_bytes(data.clone()))
                     {
-                        let expires_at = match (args.get(3), args.get(4)) {
+                        let (mut ex, mut px) = (None, None);
+
+                        match (args.get(3), args.get(4)) {
                             (Some(opt), Some(val)) => {
                                 let opt_str = resp_to_string(&opt.clone()).unwrap().to_uppercase();
                                 let num = resp_to_string(&val)?.parse::<u64>()?;
-                                
-                                let duration = match opt_str.as_str() {
-                                    "EX" => Duration::from_secs(num),
-                                    "PX" => Duration::from_millis(num),
+                                match opt_str.as_str() {
+                                    "EX" => ex = Some(num),
+                                    "PX" => px = Some(num),
                                     _ => return Err(anyhow::anyhow!("ERR syntax error")),
                                 };
-                                Some(Instant::now() + duration)
                             }
-                            (None, None) => None,
-                            _ => return Err(anyhow::anyhow!("ERR syntax error")),
+                            _ => {}
                         };
-                        return Ok(Command::SET(
-                            k,
-                            Entry {
-                                value: v,
-                                expires_at,
-                            },
-                        ));
+                        return Ok(Command::SET { key, value, ex, px });
                     }
                     Err(anyhow::anyhow!("ERR invalid key or value type".to_string()))
                 }

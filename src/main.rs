@@ -17,10 +17,11 @@ use std::io::{self, BufRead, BufReader};
 use dashmap::DashMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use tokio::time::sleep;
 
 use crate::command::Command::PING;
 
-static STORE: LazyLock<DashMap<Bytes, Entry>> = LazyLock::new(DashMap::new);
+static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
 static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
 
 fn main() {
@@ -57,6 +58,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                     PING => Value::String("PONG".to_string()),
                     ECHO(val) => val,
                     GET(key) => {
+                        println!("{:?}", key);
                         let v = match STORE.get(&resp_to_bytes(key).unwrap()) {
                             Some(val) => {
                                 let expired = val
@@ -72,8 +74,19 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                         };
                         v
                     }
-                    SET(k, v) => {
-                        STORE.insert(k, v);
+                    SET { key, value, ex, px } => {
+                        STORE.insert(key.clone(), value.clone());
+                        let d = ex
+                            .map(|t| Duration::from_secs(t))
+                            .or(px.map(|t| Duration::from_millis(t)));
+                        
+                        if let Some(ttl) = d {
+                            dbg!(&ttl);
+                            tokio::spawn(async move {
+                                sleep(ttl.clone());
+                                STORE.remove(&key)
+                            });
+                        };
                         Value::String("OK".to_string())
                     }
                     RPUSH(key, val) => {
@@ -84,9 +97,10 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
-                Err(err) =>{
-               	dbg!(err);
-                Value::Error("INVALID COMMAND3".to_string())},
+                Err(err) => {
+                    dbg!(err);
+                    Value::Error("INVALID COMMAND3".to_string())
+                }
             }
         } else {
             break;
@@ -95,29 +109,7 @@ fn handle_connection(mut stream: std::net::TcpStream) {
         stream.write_all(&enc).unwrap();
     }
 }
-fn extract_command(value: Value) -> Result<(String, Vec<Value>)> {
-    match value {
-        Value::Array(a) => Ok((
-            unpack_bulk_str(a.first().unwrap().clone())?,
-            a.into_iter().skip(1).collect(),
-        )),
-        _ => Err(anyhow::anyhow!("Unexpected command format")),
-    }
-}
 
-fn unpack_bulk_str(value: Value) -> Result<String> {
-    match value {
-        Value::Bulk(s) => Ok(s),
-        _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
-    }
-}
-fn resp_to_string(value: Value) -> Result<String> {
-    match value {
-        Value::Bulk(s) => Ok(s),
-        Value::String(s) => Ok(s),
-        _ => Err(anyhow::anyhow!("Expected command to be a bulk string")),
-    }
-}
 fn resp_to_bytes(val: Value) -> Option<Bytes> {
     match val {
         // Zero-copy conversion from owned String or Vec<u8>
