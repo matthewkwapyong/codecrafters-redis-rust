@@ -20,6 +20,7 @@ pub enum Command {
         start: isize,
         end: isize,
     },
+    LPOP(Bytes),
 }
 
 impl Command {
@@ -119,6 +120,15 @@ impl Command {
                     let end = resp_to_string(&end)?.parse::<isize>()?;
 
                     return Ok(Command::LRANGE { key, start, end });
+                }
+                "LPOP" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+                    Ok(Command::LPOP(key))
+                }
+                "GGET" => {
+                    let k = args[1].clone();
+                    Ok(Command::GET(k))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

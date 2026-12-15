@@ -120,6 +120,13 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
                         Value::Array(items)
                     }
+                    LPOP(key) => 'arm: {
+                        let mut list = LIST.entry(key).or_default();
+                        let Some(val) = list.pop() else {
+                            break 'arm Value::Null;
+                        };
+                        Value::BufBulk(val.to_vec())
+                    }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
                 Err(err) => {
