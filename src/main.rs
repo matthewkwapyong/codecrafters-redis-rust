@@ -91,9 +91,11 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         if vec.len() == 0 || start >= vec.len() || start > end {
                             break 'arm Value::Array(vec);
                         } else if end >= vec.len() {
-                            break 'arm Value::Array(vec);
+                            let v = vec[start..].to_vec();
+                            break 'arm Value::Array(v);
                         } else {
-                            break 'arm Value::Array(vec);
+                            let v = vec[start..=end].to_vec();
+                            break 'arm Value::Array(v);
                         }
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
