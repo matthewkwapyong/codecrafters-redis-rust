@@ -1,13 +1,7 @@
 use anyhow::Result;
 use bytes::Bytes;
-use resp::{Decoder, Value, encode, encode_slice};
-use std::time::{Duration, Instant};
+use resp::{Value};
 
-#[derive(Debug, Clone)]
-pub struct Entry {
-    pub value: Bytes,
-    pub expires_at: Option<Instant>,
-}
 
 pub enum Command {
     PING,

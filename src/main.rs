@@ -1,87 +1,84 @@
-#![allow(unused_imports)]
 use anyhow::Result;
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::thread;
-use tokio::net::TcpStream;
-mod command;
-use command::{Command, Command::*, Entry};
-mod parser;
-// use r::resp2::{self, Frame};
-extern crate resp;
-use resp::{Decoder, Value, encode, encode_slice};
-
-use bytes::Bytes;
-use std::io::{self, BufRead, BufReader};
-
+use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
+use resp::{Decoder, Value, encode};
+use std::io::{BufReader, Cursor};
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::sleep;
 
-use crate::command::Command::PING;
+mod command;
+use command::{Command, Command::*};
 
 static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
 static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
 
-    // Uncomment the code below to pass the first stage
-
-    let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
-
-    for stream in listener.incoming() {
-        match stream {
-            Ok(mut _stream) => {
-                thread::spawn(move || {
-                    handle_connection(_stream);
-                });
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 6379)).await?;
+    loop {
+        let (socket, addr) = listener.accept().await?;
+        println!("Accepted connection from {:?}", addr);
+        tokio::spawn(async move {
+            if let Err(e) = handle_connection(socket).await {
+                eprintln!("Error processing connection: {}", e);
             }
-            Err(e) => {
-                println!("error: {}", e);
-            }
-        }
+        });
     }
-    Ok(())
 }
 
-fn handle_connection(mut stream: std::net::TcpStream) {
+async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
-    loop {
-        let buf_reader = BufReader::new(&mut stream);
-        let mut decoder = Decoder::new(buf_reader);
 
-        let resp = if let Ok(val) = decoder.decode() {
-            match Command::extract_command(val) {
+    let mut buf = BytesMut::with_capacity(4096);
+
+    loop {
+        if stream.read_buf(&mut buf).await? == 0 {
+            break; // client closed connection
+        }
+
+        // Decode all complete commands currently in `buf`
+        loop {
+            let mut cursor = Cursor::new(&buf[..]);
+            let mut decoder = Decoder::new(BufReader::new(&mut cursor));
+
+            let Ok(val) = decoder.decode() else {
+                break; // incomplete frame; wait for more bytes
+            };
+
+            let consumed = cursor.position() as usize;
+            buf.advance(consumed);
+
+            let resp = match Command::extract_command(val) {
                 Ok(command) => match command {
                     PING => Value::String("PONG".to_string()),
                     ECHO(val) => val,
-                    GET(key) => STORE
-                        .get(&resp_to_bytes(key).unwrap())
+                    GET(key) => resp_to_bytes(key)
+                        .and_then(|k| STORE.get(&k))
                         .map(|t| Value::BufBulk(t.to_vec()))
                         .unwrap_or(Value::Null),
                     SET { key, value, ex, px } => {
-                        STORE.insert(key.clone(), value.clone());
-                        let d = ex
-                            .map(|t| Duration::from_secs(t))
-                            .or(px.map(|t| Duration::from_millis(t)));
+                        STORE.insert(key.clone(), value);
+                        let ttl = ex
+                            .map(Duration::from_secs)
+                            .or_else(|| px.map(Duration::from_millis));
 
-                        if let Some(ttl) = d {
-                            dbg!(&ttl);
+                        if let Some(ttl) = ttl {
                             tokio::spawn(async move {
-                                sleep(ttl.clone());
-                                STORE.remove(&key)
+                                sleep(ttl).await;
+                                STORE.remove(&key);
                             });
-                        };
+                        }
                         Value::String("OK".to_string())
                     }
                     RPUSH(key, val) => {
-                        let mut vec = LIST.entry(Bytes::copy_from_slice(&key)).or_default();
-                        vec.extend(val.iter().map(|x| Bytes::copy_from_slice(x)));
-                        println!("{:?}", vec.value());
+                        let mut vec = LIST.entry(key).or_default();
+                        vec.extend(val);
                         Value::Integer(vec.len() as i64)
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
@@ -90,25 +87,20 @@ fn handle_connection(mut stream: std::net::TcpStream) {
                     dbg!(err);
                     Value::Error("INVALID COMMAND3".to_string())
                 }
-            }
-        } else {
-            break;
-        };
-        let enc = encode(&resp);
-        stream.write_all(&enc).unwrap();
+            };
+
+            stream.write_all(&encode(&resp)).await?;
+        }
     }
+
+    Ok(())
 }
 
 fn resp_to_bytes(val: Value) -> Option<Bytes> {
     match val {
-        // Zero-copy conversion from owned String or Vec<u8>
         Value::String(s) | Value::Bulk(s) => Some(Bytes::from(s)),
         Value::BufBulk(buf) => Some(Bytes::from(buf)),
-
-        // Format integers into bytes
         Value::Integer(i) => Some(Bytes::from(i.to_string())),
-
-        // Ignore Null, Error, or Array variants (or handle as needed)
         _ => None,
     }
 }
