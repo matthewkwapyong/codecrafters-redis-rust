@@ -21,11 +21,15 @@ pub enum Command {
         end: isize,
     },
     LPOP(Bytes, Option<usize>),
+    BLPOP {
+        keys: Vec<Bytes>,
+        timeout: f64,
+    },
 }
 
 impl Command {
     pub fn extract_command(value: Value) -> Result<Command> {
-        if let Value::Array(args) = value {
+        if let Value::Array(mut args) = value {
             let command = unpack_bulk_str(&args[0]).unwrap();
             let a = match command.as_str() {
                 "PING" => Ok(Command::PING),
@@ -134,6 +138,25 @@ impl Command {
                 "GGET" => {
                     let k = args[1].clone();
                     Ok(Command::GET(k))
+                }
+                "BLPOP" => {
+                    if args.len() < 3 {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'blpop' command"
+                        ));
+                    }
+
+                    let timeout_val = args.pop().unwrap();
+                    let timeout = resp_to_string(&timeout_val)?.parse::<f64>()?;
+
+                    let values: Vec<Value> = args.into_iter().skip(1).collect();
+                    let keys: Vec<Bytes> = values
+                        .iter()
+                        .map(|s| resp_to_bytes(s.clone()))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    return Ok(Command::BLPOP { keys, timeout });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

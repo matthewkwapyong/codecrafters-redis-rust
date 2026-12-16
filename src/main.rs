@@ -4,17 +4,19 @@ use dashmap::DashMap;
 use resp::{Decoder, Value, encode};
 use std::io::{BufReader, Cursor};
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::sleep;
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
 
 mod command;
 use command::{Command, Command::*};
 
 static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
 static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
+static NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -77,16 +79,30 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         Value::String("OK".to_string())
                     }
                     RPUSH(key, val) => {
-                        let mut vec = LIST.entry(key).or_default();
+                        let mut vec = LIST.entry(key.clone()).or_default();
                         vec.extend(val);
-                        Value::Integer(vec.len() as i64)
+                        let len = vec.len() as i64;
+                        drop(vec);
+
+                        if let Some(n) = NOTIFY.get(&key) {
+                            n.notify_one();
+                        }
+
+                        Value::Integer(len)
                     }
                     LPUSH(key, val) => {
-                        let mut vec = LIST.entry(key).or_default();
+                        let mut vec = LIST.entry(key.clone()).or_default();
                         for v in val {
                             vec.insert(0, v);
                         }
-                        Value::Integer(vec.len() as i64)
+                        let len = vec.len() as i64;
+                        drop(vec);
+
+                        if let Some(n) = NOTIFY.get(&key) {
+                            n.notify_one();
+                        }
+
+                        Value::Integer(len)
                     }
                     LLEN(key) => {
                         let len = LIST.get(&key).map(|v| v.len()).unwrap_or(0);
@@ -103,16 +119,15 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
                         let mut s = if start < 0 { len + start } else { start };
                         let mut e = if end < 0 { len + end } else { end };
-                        if s >= len || e < 0 || s > e {
-                            break 'arm Value::Array(Vec::new());
-                        }
                         if s < 0 {
                             s = 0;
                         }
                         if e >= len {
                             e = len - 1;
                         }
-                        // Slice only the needed subrange before allocating Value::BufBulk
+                        if s >= len || e < 0 || s > e {
+                            break 'arm Value::Array(Vec::new());
+                        }
                         let items = list[(s as usize)..=(e as usize)]
                             .iter()
                             .map(|b| Value::BufBulk(b.to_vec()))
@@ -129,7 +144,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             LIST.remove(&key);
                             break 'arm Value::Null;
                         }
-                    
+
                         if let Some(num) = num {
                             let mut v = vec![];
                             for _ in 0..num.min(list.len()) {
@@ -149,6 +164,62 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             }
                             break 'arm Value::BufBulk(val.to_vec());
                         }
+                    }
+                    BLPOP { keys, timeout: secs } => 'arm: {
+                        for key in &keys {
+                            if let Some(mut list) = LIST.get_mut(key) {
+                                if !list.is_empty() {
+                                    let val = list.remove(0);
+                                    if list.is_empty() {
+                                        drop(list);
+                                        LIST.remove(key);
+                                    }
+                                    break 'arm Value::Array(vec![
+                                        Value::BufBulk(key.to_vec()),
+                                        Value::BufBulk(val.to_vec()),
+                                    ]);
+                                }
+                            }
+                        }
+
+                        let key = &keys[0];
+                        let notify = NOTIFY
+                            .entry(key.clone())
+                            .or_insert_with(|| Arc::new(Notify::new()))
+                            .clone();
+
+                        let mut popped = None;
+                        let wait = async {
+                            loop {
+                                let notified = notify.notified();
+
+                                if let Some(mut list) = LIST.get_mut(key) {
+                                    if !list.is_empty() {
+                                        let val = list.remove(0);
+                                        if list.is_empty() {
+                                            drop(list);
+                                            LIST.remove(key);
+                                        }
+                                        popped = Some(val);
+                                        break;
+                                    }
+                                }
+
+                                notified.await;
+                            }
+                        };
+
+                        if secs == 0.0 {
+                            wait.await;
+                        } else if timeout(Duration::from_secs_f64(secs), wait).await.is_err() {
+                            break 'arm Value::Null;
+                        }
+
+                        let val = popped.unwrap();
+                        Value::Array(vec![
+                            Value::BufBulk(key.to_vec()),
+                            Value::BufBulk(val.to_vec()),
+                        ])
                     }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
