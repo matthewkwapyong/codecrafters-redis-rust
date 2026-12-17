@@ -13,10 +13,17 @@ use tokio::time::{sleep, timeout};
 
 mod command;
 use command::{Command, Command::*};
+pub struct StreamEntry {
+    pub id: (u64, u64), // (milliseconds, sequence)
+    pub fields: Vec<(Bytes, Bytes)>,
+}
+
 
 static STORE: LazyLock<DashMap<Bytes, Bytes>> = LazyLock::new(DashMap::new);
 static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
 static NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
+static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMap::new);
+static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -229,10 +236,84 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("string".to_string())
                         } else if LIST.contains_key(&key) {
                             Value::String("list".to_string())
+                        } else if STREAM.contains_key(&key) {
+                            Value::String("stream".to_string())
                         } else {
                             Value::String("none".to_string())
                         }
                     }
+                    XADD { key, id, fields } => 'arm: {
+                                            let id_str = match std::str::from_utf8(&id) {
+                                                Ok(s) => s,
+                                                Err(_) => {
+                                                    break 'arm Value::Error("ERR Invalid stream ID specified as stream command argument".to_string());
+                                                }
+                                            };
+                    
+                                            let mut stream = STREAM.entry(key).or_default();
+                                            let last_id = stream.last().map(|e| e.id);
+                    
+                                            let (ms, seq) = if id_str == "*" {
+                                                let now_ms = std::time::SystemTime::now()
+                                                    .duration_since(std::time::UNIX_EPOCH)
+                                                    .unwrap()
+                                                    .as_millis() as u64;
+                    
+                                                match last_id {
+                                                    Some((last_ms, last_seq)) if now_ms <= last_ms => {
+                                                        (last_ms, last_seq + 1)
+                                                    }
+                                                    _ => (now_ms, 0),
+                                                }
+                                            } else {
+                                                let Some((ms_str, seq_str)) = id_str.split_once('-') else {
+                                                    break 'arm Value::Error("ERR Invalid stream ID specified as stream command argument".to_string());
+                                                };
+                    
+                                                let Ok(ms) = ms_str.parse::<u64>() else {
+                                                    break 'arm Value::Error("ERR Invalid stream ID specified as stream command argument".to_string());
+                                                };
+                    
+                                                let seq = if seq_str == "*" {
+                                                    match last_id {
+                                                        Some((last_ms, last_seq)) if ms == last_ms => last_seq + 1,
+                                                        _ if ms == 0 => 1,
+                                                        _ => 0,
+                                                    }
+                                                } else {
+                                                    match seq_str.parse::<u64>() {
+                                                        Ok(s) => s,
+                                                        Err(_) => {
+                                                            break 'arm Value::Error("ERR Invalid stream ID specified as stream command argument".to_string());
+                                                        }
+                                                    }
+                                                };
+                    
+                                                (ms, seq)
+                                            };
+                    
+                                            if ms == 0 && seq == 0 {
+                                                break 'arm Value::Error(
+                                                    "ERR The ID specified in XADD must be greater than 0-0".to_string(),
+                                                );
+                                            }
+                    
+                                            if let Some(last) = last_id {
+                                                if (ms, seq) <= last {
+                                                    break 'arm Value::Error(
+                                                        "ERR The ID specified in XADD is equal or smaller than the target stream top item".to_string(),
+                                                    );
+                                                }
+                                            }
+                    
+                                            stream.push(StreamEntry {
+                                                id: (ms, seq),
+                                                fields,
+                                            });
+                    
+                                            let formatted_id = format!("{}-{}", ms, seq);
+                                            Value::BufBulk(formatted_id.into_bytes())
+                                        }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
 

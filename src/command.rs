@@ -26,6 +26,11 @@ pub enum Command {
         timeout: f64,
     },
     TYPE(Bytes),
+    XADD {
+        key: Bytes,
+        id: Bytes,
+        fields: Vec<(Bytes, Bytes)>,
+    },
 }
 
 impl Command {
@@ -164,6 +169,31 @@ impl Command {
                         .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
 
                     return Ok(Command::TYPE(key));
+                }
+                "XADD" => {
+                    // XADD key id field value [field value ...]
+                    if args.len() < 5 || (args.len() - 3) % 2 != 0 {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'xadd' command"
+                        ));
+                    }
+
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+                    let id = resp_to_bytes(args[2].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid id type"))?;
+
+                    let pairs: Vec<Value> = args.into_iter().skip(3).collect();
+                    let mut fields = Vec::new();
+                    for chunk in pairs.chunks(2) {
+                        let field = resp_to_bytes(chunk[0].clone())
+                            .ok_or_else(|| anyhow::anyhow!("ERR invalid field type"))?;
+                        let value = resp_to_bytes(chunk[1].clone())
+                            .ok_or_else(|| anyhow::anyhow!("ERR invalid value type"))?;
+                        fields.push((field, value));
+                    }
+
+                    return Ok(Command::XADD { key, id, fields });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
