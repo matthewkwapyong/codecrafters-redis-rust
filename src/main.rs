@@ -212,7 +212,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         if secs == 0.0 {
                             wait.await;
                         } else if timeout(Duration::from_secs_f64(secs), wait).await.is_err() {
-                            break 'arm Value::Null;
+                            break 'arm Value::NullArray;
                         }
 
                         let val = popped.unwrap();
