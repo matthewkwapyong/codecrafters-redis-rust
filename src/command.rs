@@ -25,6 +25,7 @@ pub enum Command {
         keys: Vec<Bytes>,
         timeout: f64,
     },
+    TYPE(Bytes),
 }
 
 impl Command {
@@ -157,6 +158,12 @@ impl Command {
                         .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
 
                     return Ok(Command::BLPOP { keys, timeout });
+                }
+                "TYPE" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    return Ok(Command::TYPE(key));
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

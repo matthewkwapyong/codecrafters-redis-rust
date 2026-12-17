@@ -165,7 +165,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             break 'arm Value::BufBulk(val.to_vec());
                         }
                     }
-                    BLPOP { keys, timeout: secs } => 'arm: {
+                    BLPOP {
+                        keys,
+                        timeout: secs,
+                    } => 'arm: {
                         for key in &keys {
                             if let Some(mut list) = LIST.get_mut(key) {
                                 if !list.is_empty() {
@@ -221,8 +224,18 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::BufBulk(val.to_vec()),
                         ])
                     }
+                    TYPE(key) => {
+                        if STORE.contains_key(&key) {
+                            Value::String("string".to_string())
+                        } else if LIST.contains_key(&key) {
+                            Value::String("list".to_string())
+                        } else {
+                            Value::String("none".to_string())
+                        }
+                    }
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
+
                 Err(err) => {
                     dbg!(err);
                     Value::Error("INVALID COMMAND3".to_string())
