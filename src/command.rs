@@ -43,7 +43,8 @@ pub enum Command {
     INCR(Bytes),
     MULTI,
     EXEC,
-    DISCARD
+    DISCARD,
+    WATCH(Vec<Bytes>),
 }
 
 impl Command {
@@ -277,6 +278,18 @@ impl Command {
                 "MULTI" => Ok(Command::MULTI),
                 "EXEC" => Ok(Command::EXEC),
                 "DISCARD" => Ok(Command::DISCARD),
+                "WATCH" => {
+                    if args.len() < 2 {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'watch' command"
+                        ));
+                    }
+
+                    let keys: Vec<Bytes> =
+                        args.into_iter().skip(1).filter_map(resp_to_bytes).collect();
+
+                    return Ok(Command::WATCH(keys));
+                }
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;

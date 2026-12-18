@@ -92,7 +92,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("OK".to_string())
                         }
                     }
-
+                    WATCH(_keys) => Value::String("OK".to_string()),
                     cmd if in_multi => {
                         queue.push(cmd);
                         Value::String("QUEUED".to_string())
