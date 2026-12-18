@@ -33,7 +33,21 @@ fn bump_version(key: &Bytes) {
 async fn main() -> Result<()> {
     println!("Logs from your program will appear here!");
 
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 6379)).await?;
+    let args: Vec<String> = std::env::args().collect();
+    let mut port: u16 = 6379;
+
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--port" {
+            if let Some(p) = args.get(i + 1) {
+                port = p.parse::<u16>()?;
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), port)).await?;
     loop {
         let (socket, addr) = listener.accept().await?;
         println!("Accepted connection from {:?}", addr);
