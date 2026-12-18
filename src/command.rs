@@ -40,6 +40,7 @@ pub enum Command {
         block: Option<u64>,
         streams: Vec<(Bytes, Bytes)>,
     },
+    INCR(Bytes),
 }
 
 impl Command {
@@ -263,6 +264,12 @@ impl Command {
                     }
 
                     return Ok(Command::XREAD { block, streams });
+                }
+                "INCR" => {
+                    let key = resp_to_bytes(args[1].clone())
+                        .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+
+                    return Ok(Command::INCR(key));
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

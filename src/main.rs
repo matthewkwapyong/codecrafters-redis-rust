@@ -501,6 +501,25 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
                             Value::Array(final_result)
                         }
+                        INCR(key) => 'arm: {
+                            let mut entry = STORE.entry(key).or_insert_with(|| Bytes::from("0"));
+
+                            let Ok(val_str) = std::str::from_utf8(entry.value()) else {
+                                break 'arm Value::Error(
+                                    "ERR value is not an integer or out of range".to_string(),
+                                );
+                            };
+
+                            let Ok(num) = val_str.parse::<i64>() else {
+                                break 'arm Value::Error(
+                                    "ERR value is not an integer or out of range".to_string(),
+                                );
+                            };
+
+                            let new_num = num + 1;
+                            *entry.value_mut() = Bytes::from(new_num.to_string());
+                            Value::Integer(new_num)
+                        }
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }
                 }
