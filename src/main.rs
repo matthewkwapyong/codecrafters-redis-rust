@@ -65,8 +65,26 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
             buf.advance(consumed);
 
             let resp = match Command::extract_command(val) {
-                Ok(command) => {
-                    match command {
+                Ok(command) => match command {
+                    MULTI => {
+                        in_multi = true;
+                        queue.clear();
+                        Value::String("OK".to_string())
+                    }
+                    EXEC => {
+                        if !in_multi {
+                            Value::Error("ERR EXEC without MULTI".to_string())
+                        } else {
+                            in_multi = false;
+                            queue.clear(); // In the next stage ("Executing a transaction"), you'll loop and run these
+                            Value::Array(Vec::new())
+                        }
+                    }
+                    cmd if in_multi => {
+                        queue.push(cmd);
+                        Value::String("QUEUED".to_string())
+                    }
+                    cmd => match cmd {
                         PING => Value::String("PONG".to_string()),
                         ECHO(val) => val,
                         GET(key) => resp_to_bytes(key)
@@ -527,14 +545,18 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("OK".to_string())
                         }
                         EXEC => 'arm: {
-                        if in_multi && queue.is_empty() {
-                       	in_multi = false;
-                      		break  'arm Value::Array([].to_vec());
+                            if in_multi {
+                                if queue.is_empty() {
+                                    in_multi = false;
+                                    break 'arm Value::Array([].to_vec());
+                                }
+                                in_multi = false;
+                            }
+                            Value::Error("ERR EXEC without MULTI".to_string())
                         }
-                        Value::Error("ERR EXEC without MULTI".to_string())},
-                        _ => Value::Error("INVALID COMMAND".to_string()),
-                    }
-                }
+                    },
+                    _ => Value::Error("INVALID COMMAND".to_string()),
+                },
 
                 Err(err) => {
                     dbg!(err);
