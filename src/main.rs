@@ -44,6 +44,8 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
 
     let mut buf = BytesMut::with_capacity(4096);
+    let mut in_multi = false;
+    let mut queue: Vec<Command> = Vec::new();
 
     loop {
         if stream.read_buf(&mut buf).await? == 0 {
@@ -520,8 +522,15 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             *entry.value_mut() = Bytes::from(new_num.to_string());
                             Value::Integer(new_num)
                         }
-                        MULTI => Value::String("OK".to_string()),
-                        EXEC => Value::Error("ERR EXEC without MULTI".to_string()),
+                        MULTI => {
+                            in_multi = true;
+                            Value::String("OK".to_string())
+                        }
+                        EXEC => 'arm: {
+                        if in_multi && queue.is_empty() {
+                      		break  'arm Value::Array([].to_vec());
+                        }
+                        Value::Error("ERR EXEC without MULTI".to_string())},
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }
                 }
