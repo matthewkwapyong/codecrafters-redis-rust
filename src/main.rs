@@ -250,7 +250,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                                 }
                             };
 
-                            let mut stream = STREAM.entry(key).or_default();
+                            let mut stream = STREAM.entry(key.clone()).or_default();
                             let last_id = stream.last().map(|e| e.id);
 
                             let (ms, seq) = if id_str == "*" {
