@@ -23,6 +23,11 @@ static LIST: LazyLock<DashMap<Bytes, Vec<Bytes>>> = LazyLock::new(DashMap::new);
 static NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMap::new);
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
+static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
+
+fn bump_version(key: &Bytes) {
+    *KEY_VERSIONS.entry(key.clone()).or_insert(0) += 1;
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -46,7 +51,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let mut buf = BytesMut::with_capacity(4096);
     let mut in_multi = false;
     let mut queue: Vec<Command> = Vec::new();
-    let mut watched_keys: Vec<Bytes> = Vec::new();
+    let mut watched_keys: Vec<(Bytes, u64)> = Vec::new();
     loop {
         if stream.read_buf(&mut buf).await? == 0 {
             break; // client closed connection
@@ -76,11 +81,23 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::Error("ERR EXEC without MULTI".to_string())
                         } else {
                             in_multi = false;
-                            let mut responses = Vec::with_capacity(queue.len());
-                            for queued_cmd in queue.drain(..) {
-                                responses.push(execute_command(queued_cmd).await);
+
+                            let dirty = watched_keys.iter().any(|(key, saved_ver)| {
+                                let current_ver = KEY_VERSIONS.get(key).map(|v| *v).unwrap_or(0);
+                                current_ver != *saved_ver
+                            });
+                            watched_keys.clear();
+
+                            if dirty {
+                                queue.clear();
+                                Value::NullArray
+                            } else {
+                                let mut responses = Vec::with_capacity(queue.len());
+                                for queued_cmd in queue.drain(..) {
+                                    responses.push(execute_command(queued_cmd).await);
+                                }
+                                Value::Array(responses)
                             }
-                            Value::Array(responses)
                         }
                     }
                     DISCARD => {
@@ -89,6 +106,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         } else {
                             in_multi = false;
                             queue.clear();
+                            watched_keys.clear();
                             Value::String("OK".to_string())
                         }
                     }
@@ -96,7 +114,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         if in_multi {
                             Value::Error("ERR WATCH inside MULTI is not allowed".to_string())
                         } else {
-                            watched_keys.extend(keys);
+                            for key in keys {
+                                let ver = KEY_VERSIONS.get(&key).map(|v| *v).unwrap_or(0);
+                                watched_keys.push((key, ver));
+                            }
                             Value::String("OK".to_string())
                         }
                     }
@@ -130,6 +151,7 @@ async fn execute_command(cmd: Command) -> Value {
             .unwrap_or(Value::Null),
         SET { key, value, ex, px } => {
             STORE.insert(key.clone(), value);
+            bump_version(&key);
             let ttl = ex
                 .map(Duration::from_secs)
                 .or_else(|| px.map(Duration::from_millis));
@@ -138,6 +160,7 @@ async fn execute_command(cmd: Command) -> Value {
                 tokio::spawn(async move {
                     sleep(ttl).await;
                     STORE.remove(&key);
+                    bump_version(&key);
                 });
             }
             Value::String("OK".to_string())
@@ -147,6 +170,7 @@ async fn execute_command(cmd: Command) -> Value {
             vec.extend(val);
             let len = vec.len() as i64;
             drop(vec);
+            bump_version(&key);
 
             if let Some(n) = NOTIFY.get(&key) {
                 n.notify_one();
@@ -161,6 +185,7 @@ async fn execute_command(cmd: Command) -> Value {
             }
             let len = vec.len() as i64;
             drop(vec);
+            bump_version(&key);
 
             if let Some(n) = NOTIFY.get(&key) {
                 n.notify_one();
@@ -218,14 +243,20 @@ async fn execute_command(cmd: Command) -> Value {
                 if list.is_empty() {
                     drop(list);
                     LIST.remove(&key);
+                } else {
+                    drop(list);
                 }
+                bump_version(&key);
                 break 'arm Value::Array(v);
             } else {
                 let val = list.remove(0);
                 if list.is_empty() {
                     drop(list);
                     LIST.remove(&key);
+                } else {
+                    drop(list);
                 }
+                bump_version(&key);
                 break 'arm Value::BufBulk(val.to_vec());
             }
         }
@@ -240,7 +271,10 @@ async fn execute_command(cmd: Command) -> Value {
                         if list.is_empty() {
                             drop(list);
                             LIST.remove(key);
+                        } else {
+                            drop(list);
                         }
+                        bump_version(key);
                         break 'arm Value::Array(vec![
                             Value::BufBulk(key.to_vec()),
                             Value::BufBulk(val.to_vec()),
@@ -266,7 +300,10 @@ async fn execute_command(cmd: Command) -> Value {
                             if list.is_empty() {
                                 drop(list);
                                 LIST.remove(key);
+                            } else {
+                                drop(list);
                             }
+                            bump_version(key);
                             popped = Some(val);
                             break;
                         }
@@ -375,6 +412,7 @@ async fn execute_command(cmd: Command) -> Value {
                 fields,
             });
             drop(stream);
+            bump_version(&key);
 
             if let Some(n) = STREAM_NOTIFY.get(&key) {
                 n.notify_waiters();
@@ -568,7 +606,7 @@ async fn execute_command(cmd: Command) -> Value {
             Value::Array(final_result)
         }
         INCR(key) => 'arm: {
-            let mut entry = STORE.entry(key).or_insert_with(|| Bytes::from("0"));
+            let mut entry = STORE.entry(key.clone()).or_insert_with(|| Bytes::from("0"));
 
             let Ok(val_str) = std::str::from_utf8(entry.value()) else {
                 break 'arm Value::Error("ERR value is not an integer or out of range".to_string());
@@ -580,6 +618,8 @@ async fn execute_command(cmd: Command) -> Value {
 
             let new_num = num + 1;
             *entry.value_mut() = Bytes::from(new_num.to_string());
+            drop(entry);
+            bump_version(&key);
             Value::Integer(new_num)
         }
         MULTI | EXEC | DISCARD | WATCH(_) => unreachable!(),
