@@ -46,7 +46,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let mut buf = BytesMut::with_capacity(4096);
     let mut in_multi = false;
     let mut queue: Vec<Command> = Vec::new();
-
+    let mut watched_keys: Vec<Bytes> = Vec::new();
     loop {
         if stream.read_buf(&mut buf).await? == 0 {
             break; // client closed connection
@@ -92,7 +92,14 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("OK".to_string())
                         }
                     }
-                    
+                    WATCH(keys) => {
+                        if in_multi {
+                            Value::Error("ERR WATCH inside MULTI is not allowed".to_string())
+                        } else {
+                            watched_keys.extend(keys);
+                            Value::String("OK".to_string())
+                        }
+                    }
                     cmd if in_multi => {
                         queue.push(cmd);
                         Value::String("QUEUED".to_string())
@@ -564,24 +571,18 @@ async fn execute_command(cmd: Command) -> Value {
             let mut entry = STORE.entry(key).or_insert_with(|| Bytes::from("0"));
 
             let Ok(val_str) = std::str::from_utf8(entry.value()) else {
-                break 'arm Value::Error(
-                    "ERR value is not an integer or out of range".to_string(),
-                );
+                break 'arm Value::Error("ERR value is not an integer or out of range".to_string());
             };
 
             let Ok(num) = val_str.parse::<i64>() else {
-                break 'arm Value::Error(
-                    "ERR value is not an integer or out of range".to_string(),
-                );
+                break 'arm Value::Error("ERR value is not an integer or out of range".to_string());
             };
 
             let new_num = num + 1;
             *entry.value_mut() = Bytes::from(new_num.to_string());
             Value::Integer(new_num)
         }
-        WATCH(_keys) => Value::String("OK".to_string()),
-        MULTI | EXEC | DISCARD=> unreachable!(),
-        
+        MULTI | EXEC | DISCARD | WATCH(_) => unreachable!(),
     }
 }
 
