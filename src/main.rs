@@ -121,6 +121,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("OK".to_string())
                         }
                     }
+                    UNWATCH => {
+                        watched_keys.clear();
+                        Value::String("OK".to_string())
+                    }
                     cmd if in_multi => {
                         queue.push(cmd);
                         Value::String("QUEUED".to_string())
@@ -622,7 +626,7 @@ async fn execute_command(cmd: Command) -> Value {
             bump_version(&key);
             Value::Integer(new_num)
         }
-        MULTI | EXEC | DISCARD | WATCH(_) => unreachable!(),
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
     }
 }
 

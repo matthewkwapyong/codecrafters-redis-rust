@@ -45,6 +45,7 @@ pub enum Command {
     EXEC,
     DISCARD,
     WATCH(Vec<Bytes>),
+    UNWATCH,
 }
 
 impl Command {
@@ -290,6 +291,7 @@ impl Command {
 
                     return Ok(Command::WATCH(keys));
                 }
+                "UNWATCH" => Ok(Command::UNWATCH),
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;
