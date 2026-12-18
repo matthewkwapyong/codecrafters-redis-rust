@@ -36,6 +36,9 @@ pub enum Command {
         start: Bytes,
         end: Bytes,
     },
+    XREAD {
+        streams: Vec<(Bytes, Bytes)>, // (key, id)
+    },
 }
 
 impl Command {
@@ -212,6 +215,38 @@ impl Command {
                     };
 
                     return Ok(Command::XRANGE { key, start, end });
+                }
+                "XREAD" => {
+                    // XREAD STREAMS key1 [key2 ...] id1 [id2 ...]
+                    if args.len() < 4 {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'xread' command"
+                        ));
+                    }
+
+                    let opt = resp_to_string(&args[1])?.to_uppercase();
+                    if opt != "STREAMS" {
+                        return Err(anyhow::anyhow!("ERR syntax error"));
+                    }
+
+                    let rest: Vec<Value> = args.into_iter().skip(2).collect();
+                    if rest.len() % 2 != 0 {
+                        return Err(anyhow::anyhow!(
+                            "ERR Unbalanced 'xread' list of streams: for each stream key an ID or '$' must be specified."
+                        ));
+                    }
+
+                    let half = rest.len() / 2;
+                    let mut streams = Vec::with_capacity(half);
+                    for i in 0..half {
+                        let key = resp_to_bytes(rest[i].clone())
+                            .ok_or_else(|| anyhow::anyhow!("ERR invalid key type"))?;
+                        let id = resp_to_bytes(rest[i + half].clone())
+                            .ok_or_else(|| anyhow::anyhow!("ERR invalid id type"))?;
+                        streams.push((key, id));
+                    }
+
+                    return Ok(Command::XREAD { streams });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

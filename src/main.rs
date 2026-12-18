@@ -51,7 +51,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         }
 
         // Decode all complete commands currently in `buf`
-        loop {
+         'main: loop {
             let mut cursor = Cursor::new(&buf[..]);
             let mut decoder = Decoder::new(BufReader::new(&mut cursor));
 
@@ -381,6 +381,74 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             }
 
                             Value::Array(results)
+                        }
+                        XREAD { streams } => 'arm: {
+                            let mut result = Vec::new();
+
+                            for (key, id) in &streams {
+                                let Some(stream) = STREAM.get(key) else {
+                                    continue;
+                                };
+
+                                let id_str = match std::str::from_utf8(id) {
+                                    Ok(s) => s,
+                                    Err(_) => {
+                                        break 'arm Value::Error(
+                                                                "ERR Invalid stream ID specified as stream command argument"
+                                                                    .to_string(),
+                                                            );
+                                    }
+                                };
+
+                                let Some((ms_str, seq_str)) = id_str.split_once('-') else {
+                                    break 'arm Value::Error(
+                                                            "ERR Invalid stream ID specified as stream command argument"
+                                                                .to_string(),
+                                                        );
+                                };
+
+                                let (Ok(ms), Ok(seq)) =
+                                    (ms_str.parse::<u64>(), seq_str.parse::<u64>())
+                                else {
+                                    break 'arm Value::Error(
+                                                            "ERR Invalid stream ID specified as stream command argument"
+                                                                .to_string(),
+                                                        );
+                                };
+
+                                let min_id = (ms, seq);
+                                let mut entries = Vec::new();
+
+                                for entry in stream.iter() {
+                                    if entry.id > min_id {
+                                        let entry_id_str = format!("{}-{}", entry.id.0, entry.id.1);
+                                        let mut kv_array =
+                                            Vec::with_capacity(entry.fields.len() * 2);
+                                        for (f, v) in &entry.fields {
+                                            kv_array.push(Value::BufBulk(f.to_vec()));
+                                            kv_array.push(Value::BufBulk(v.to_vec()));
+                                        }
+                                        entries.push(Value::Array(vec![
+                                            Value::BufBulk(entry_id_str.into_bytes()),
+                                            Value::Array(kv_array),
+                                        ]));
+                                    }
+                                }
+
+                                if !entries.is_empty() {
+                                    result.push(Value::Array(vec![
+                                        Value::BufBulk(key.to_vec()),
+                                        Value::Array(entries),
+                                    ]));
+                                }
+                            }
+
+                            if result.is_empty() {
+                                stream.write_all(b"*-1\r\n").await?;
+                                continue 'main;
+                            }
+
+                            Value::Array(result)
                         }
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }
