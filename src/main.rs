@@ -51,7 +51,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         }
 
         // Decode all complete commands currently in `buf`
-         'main: loop {
+        'main: loop {
             let mut cursor = Cursor::new(&buf[..]);
             let mut decoder = Decoder::new(BufReader::new(&mut cursor));
 
@@ -312,9 +312,13 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                                 id: (ms, seq),
                                 fields,
                             });
+                            drop(stream);
 
-                            let formatted_id = format!("{}-{}", ms, seq);
-                            Value::BufBulk(formatted_id.into_bytes())
+                            if let Some(n) = STREAM_NOTIFY.get(&key) {
+                                n.notify_waiters();
+                            }
+
+                            Value::BufBulk(format!("{}-{}", ms, seq).into_bytes())
                         }
                         XRANGE { key, start, end } => 'arm: {
                             let Some(stream) = STREAM.get(&key) else {
@@ -382,14 +386,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
                             Value::Array(results)
                         }
-                        XREAD { streams } => 'arm: {
-                            let mut result = Vec::new();
-
+                        XREAD { block, streams } => 'arm: {
+                            // 1. Resolve all stream IDs upfront (handles `$` -> current last ID)
+                            let mut resolved = Vec::with_capacity(streams.len());
                             for (key, id) in &streams {
-                                let Some(stream) = STREAM.get(key) else {
-                                    continue;
-                                };
-
                                 let id_str = match std::str::from_utf8(id) {
                                     Ok(s) => s,
                                     Err(_) => {
@@ -400,55 +400,106 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                                     }
                                 };
 
-                                let Some((ms_str, seq_str)) = id_str.split_once('-') else {
-                                    break 'arm Value::Error(
-                                                            "ERR Invalid stream ID specified as stream command argument"
-                                                                .to_string(),
-                                                        );
+                                let min_id = if id_str == "$" {
+                                    STREAM
+                                        .get(key)
+                                        .and_then(|s| s.last().map(|e| e.id))
+                                        .unwrap_or((0, 0))
+                                } else {
+                                    let Some((ms_str, seq_str)) = id_str.split_once('-') else {
+                                        break 'arm Value::Error(
+                                                                "ERR Invalid stream ID specified as stream command argument"
+                                                                    .to_string(),
+                                                            );
+                                    };
+                                    let (Ok(ms), Ok(seq)) =
+                                        (ms_str.parse::<u64>(), seq_str.parse::<u64>())
+                                    else {
+                                        break 'arm Value::Error(
+                                                                "ERR Invalid stream ID specified as stream command argument"
+                                                                    .to_string(),
+                                                            );
+                                    };
+                                    (ms, seq)
                                 };
 
-                                let (Ok(ms), Ok(seq)) =
-                                    (ms_str.parse::<u64>(), seq_str.parse::<u64>())
-                                else {
-                                    break 'arm Value::Error(
-                                                            "ERR Invalid stream ID specified as stream command argument"
-                                                                .to_string(),
-                                                        );
-                                };
+                                resolved.push((key.clone(), min_id));
+                            }
 
-                                let min_id = (ms, seq);
-                                let mut entries = Vec::new();
-
-                                for entry in stream.iter() {
-                                    if entry.id > min_id {
-                                        let entry_id_str = format!("{}-{}", entry.id.0, entry.id.1);
-                                        let mut kv_array =
-                                            Vec::with_capacity(entry.fields.len() * 2);
-                                        for (f, v) in &entry.fields {
-                                            kv_array.push(Value::BufBulk(f.to_vec()));
-                                            kv_array.push(Value::BufBulk(v.to_vec()));
+                            // Helper closure to query matching entries across all streams
+                            let read_streams = || {
+                                let mut result = Vec::new();
+                                for (key, min_id) in &resolved {
+                                    let Some(stream) = STREAM.get(key) else {
+                                        continue;
+                                    };
+                                    let mut entries = Vec::new();
+                                    for entry in stream.iter() {
+                                        if entry.id > *min_id {
+                                            let entry_id_str =
+                                                format!("{}-{}", entry.id.0, entry.id.1);
+                                            let mut kv_array =
+                                                Vec::with_capacity(entry.fields.len() * 2);
+                                            for (f, v) in &entry.fields {
+                                                kv_array.push(Value::BufBulk(f.to_vec()));
+                                                kv_array.push(Value::BufBulk(v.to_vec()));
+                                            }
+                                            entries.push(Value::Array(vec![
+                                                Value::BufBulk(entry_id_str.into_bytes()),
+                                                Value::Array(kv_array),
+                                            ]));
                                         }
-                                        entries.push(Value::Array(vec![
-                                            Value::BufBulk(entry_id_str.into_bytes()),
-                                            Value::Array(kv_array),
+                                    }
+                                    if !entries.is_empty() {
+                                        result.push(Value::Array(vec![
+                                            Value::BufBulk(key.to_vec()),
+                                            Value::Array(entries),
                                         ]));
                                     }
                                 }
+                                result
+                            };
 
-                                if !entries.is_empty() {
-                                    result.push(Value::Array(vec![
-                                        Value::BufBulk(key.to_vec()),
-                                        Value::Array(entries),
-                                    ]));
-                                }
+                            // 2. Fast path: return immediately if data is already available
+                            let result = read_streams();
+                            if !result.is_empty() {
+                                break 'arm Value::Array(result);
                             }
 
-                            if result.is_empty() {
+                            // 3. If not blocking, return null array immediately
+                            let Some(ms) = block else {
+                                stream.write_all(b"*-1\r\n").await?;
+                                continue 'main;
+                            };
+
+                            // 4. Block on the first stream's notifier (matching your BLPOP pattern)
+                            let key = &resolved[0].0;
+                            let notify = STREAM_NOTIFY
+                                .entry(key.clone())
+                                .or_insert_with(|| Arc::new(Notify::new()))
+                                .clone();
+
+                            let mut final_result = Vec::new();
+                            let wait = async {
+                                loop {
+                                    let notified = notify.notified();
+                                    let res = read_streams();
+                                    if !res.is_empty() {
+                                        final_result = res;
+                                        break;
+                                    }
+                                    notified.await;
+                                }
+                            };
+
+                            if ms == 0 {
+                                wait.await;
+                            } else if timeout(Duration::from_millis(ms), wait).await.is_err() {
                                 stream.write_all(b"*-1\r\n").await?;
                                 continue 'main;
                             }
 
-                            Value::Array(result)
+                            Value::Array(final_result)
                         }
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }

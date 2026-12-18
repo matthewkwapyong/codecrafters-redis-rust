@@ -37,7 +37,8 @@ pub enum Command {
         end: Bytes,
     },
     XREAD {
-        streams: Vec<(Bytes, Bytes)>, // (key, id)
+        block: Option<u64>,
+        streams: Vec<(Bytes, Bytes)>,
     },
 }
 
@@ -217,20 +218,35 @@ impl Command {
                     return Ok(Command::XRANGE { key, start, end });
                 }
                 "XREAD" => {
-                    // XREAD STREAMS key1 [key2 ...] id1 [id2 ...]
+                    // XREAD [BLOCK ms] STREAMS key1 [key2 ...] id1 [id2 ...]
                     if args.len() < 4 {
                         return Err(anyhow::anyhow!(
                             "ERR wrong number of arguments for 'xread' command"
                         ));
                     }
 
-                    let opt = resp_to_string(&args[1])?.to_uppercase();
+                    let mut idx = 1;
+                    let mut block = None;
+
+                    if resp_to_string(&args[idx])?.to_uppercase() == "BLOCK" {
+                        let ms = resp_to_string(args.get(idx + 1).ok_or_else(|| {
+                            anyhow::anyhow!("ERR wrong number of arguments for 'xread' command")
+                        })?)?
+                        .parse::<u64>()?;
+                        block = Some(ms);
+                        idx += 2;
+                    }
+
+                    let opt = resp_to_string(args.get(idx).ok_or_else(|| {
+                        anyhow::anyhow!("ERR wrong number of arguments for 'xread' command")
+                    })?)?
+                    .to_uppercase();
                     if opt != "STREAMS" {
                         return Err(anyhow::anyhow!("ERR syntax error"));
                     }
 
-                    let rest: Vec<Value> = args.into_iter().skip(2).collect();
-                    if rest.len() % 2 != 0 {
+                    let rest: Vec<Value> = args.into_iter().skip(idx + 1).collect();
+                    if rest.is_empty() || rest.len() % 2 != 0 {
                         return Err(anyhow::anyhow!(
                             "ERR Unbalanced 'xread' list of streams: for each stream key an ID or '$' must be specified."
                         ));
@@ -246,7 +262,7 @@ impl Command {
                         streams.push((key, id));
                     }
 
-                    return Ok(Command::XREAD { streams });
+                    return Ok(Command::XREAD { block, streams });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
