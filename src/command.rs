@@ -42,6 +42,7 @@ pub enum Command {
     },
     INCR(Bytes),
     MULTI,
+    EXEC,
 }
 
 impl Command {
@@ -273,6 +274,7 @@ impl Command {
                     return Ok(Command::INCR(key));
                 }
                 "MULTI" => Ok(Command::MULTI),
+                "EXEC" => Ok(Command::EXEC),
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;

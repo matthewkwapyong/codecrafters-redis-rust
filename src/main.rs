@@ -521,6 +521,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::Integer(new_num)
                         }
                         MULTI => Value::String("OK".to_string()),
+                        EXEC => Value::Error("ERR EXEC without MULTI".to_string()),
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }
                 }
