@@ -540,20 +540,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             *entry.value_mut() = Bytes::from(new_num.to_string());
                             Value::Integer(new_num)
                         }
-                        MULTI => {
-                            in_multi = true;
-                            Value::String("OK".to_string())
-                        }
-                        EXEC => 'arm: {
-                            if in_multi {
-                                if queue.is_empty() {
-                                    in_multi = false;
-                                    break 'arm Value::Array([].to_vec());
-                                }
-                                in_multi = false;
-                            }
-                            Value::Error("ERR EXEC without MULTI".to_string())
-                        }
+                        MULTI | EXEC => unreachable!(),
                     },
                     _ => Value::Error("INVALID COMMAND".to_string()),
                 },
