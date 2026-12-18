@@ -92,7 +92,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::String("OK".to_string())
                         }
                     }
-                    WATCH(_keys) => Value::String("OK".to_string()),
+                    
                     cmd if in_multi => {
                         queue.push(cmd);
                         Value::String("QUEUED".to_string())
@@ -579,6 +579,7 @@ async fn execute_command(cmd: Command) -> Value {
             *entry.value_mut() = Bytes::from(new_num.to_string());
             Value::Integer(new_num)
         }
+        WATCH(_keys) => Value::String("OK".to_string()),
         MULTI | EXEC | DISCARD=> unreachable!(),
         
     }
