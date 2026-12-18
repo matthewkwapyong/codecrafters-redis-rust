@@ -41,6 +41,7 @@ pub enum Command {
         streams: Vec<(Bytes, Bytes)>,
     },
     INCR(Bytes),
+    MULTI,
 }
 
 impl Command {
@@ -271,6 +272,7 @@ impl Command {
 
                     return Ok(Command::INCR(key));
                 }
+                "MULTI" => Ok(Command::MULTI),
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;

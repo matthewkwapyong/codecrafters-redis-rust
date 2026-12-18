@@ -520,6 +520,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             *entry.value_mut() = Bytes::from(new_num.to_string());
                             Value::Integer(new_num)
                         }
+                        MULTI => Value::String("OK".to_string()),
                         _ => Value::Error("INVALID COMMAND".to_string()),
                     }
                 }
