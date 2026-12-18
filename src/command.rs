@@ -31,6 +31,11 @@ pub enum Command {
         id: Bytes,
         fields: Vec<(Bytes, Bytes)>,
     },
+    XRANGE {
+        key: Bytes,
+        start: Bytes,
+        end: Bytes,
+    },
 }
 
 impl Command {
@@ -194,6 +199,19 @@ impl Command {
                     }
 
                     return Ok(Command::XADD { key, id, fields });
+                }
+                "XRANGE" => {
+                    let (Some(key), Some(start), Some(end)) = (
+                        resp_to_bytes(args[1].clone()),
+                        args.get(2).cloned().and_then(resp_to_bytes),
+                        args.get(3).cloned().and_then(resp_to_bytes),
+                    ) else {
+                        return Err(anyhow::anyhow!(
+                            "ERR wrong number of arguments for 'xrange' command"
+                        ));
+                    };
+
+                    return Ok(Command::XRANGE { key, start, end });
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
