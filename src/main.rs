@@ -528,6 +528,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         }
                         EXEC => 'arm: {
                         if in_multi && queue.is_empty() {
+                       	in_multi = false;
                       		break  'arm Value::Array([].to_vec());
                         }
                         Value::Error("ERR EXEC without MULTI".to_string())},
