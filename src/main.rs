@@ -67,7 +67,10 @@ fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
     }
 
     let first_crlf = buf.windows(2).position(|w| w == b"\r\n")?;
-    let count: usize = std::str::from_utf8(&buf[1..first_crlf]).ok()?.parse().ok()?;
+    let count: usize = std::str::from_utf8(&buf[1..first_crlf])
+        .ok()?
+        .parse()
+        .ok()?;
     let mut pos = first_crlf + 2;
 
     let mut items = Vec::with_capacity(count);
@@ -76,13 +79,21 @@ fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
             return None;
         }
         let crlf = buf[pos..].windows(2).position(|w| w == b"\r\n")?;
-        let len: usize = std::str::from_utf8(&buf[pos + 1..pos + crlf]).ok()?.parse().ok()?;
+        let len: usize = std::str::from_utf8(&buf[pos + 1..pos + crlf])
+            .ok()?
+            .parse()
+            .ok()?;
         pos += crlf + 2;
 
         if buf.len() < pos + len + 2 {
             return None; // incomplete bulk string
         }
-        items.push(Value::BufBulk(buf[pos..pos + len].to_vec()));
+        let slice = &buf[pos..pos + len];
+        let val = match std::str::from_utf8(slice) {
+            Ok(s) => Value::Bulk(s.to_string()),
+            Err(_) => Value::BufBulk(slice.to_vec()),
+        };
+        items.push(val);
         pos += len + 2; // skip payload + \r\n
     }
 
