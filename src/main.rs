@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Decoder, Value, encode};
 use std::io::{BufReader, Cursor};
@@ -7,8 +7,9 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
 
 mod command;
@@ -25,6 +26,8 @@ static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMa
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
 static IS_SLAVE: OnceLock<bool> = OnceLock::new();
+static REPLICAS: LazyLock<Mutex<Vec<OwnedWriteHalf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
 const MASTER_REPLID: &str = "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb";
 const EMPTY_RDB: &[u8] = &[
     0x52, 0x45, 0x44, 0x49, 0x53, 0x30, 0x30, 0x31, 0x31, 0xfa, 0x09, 0x72, 0x65, 0x64, 0x69, 0x73,
@@ -37,6 +40,24 @@ const EMPTY_RDB: &[u8] = &[
 
 fn bump_version(key: &Bytes) {
     *KEY_VERSIONS.entry(key.clone()).or_insert(0) += 1;
+}
+
+fn is_write_command(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        SET { .. } | RPUSH(..) | LPUSH(..) | LPOP(..) | BLPOP { .. } | XADD { .. } | INCR(..)
+    )
+}
+
+async fn propagate(bytes: &[u8]) {
+    let mut replicas = REPLICAS.lock().await;
+    let mut alive = Vec::with_capacity(replicas.len());
+    for mut replica in replicas.drain(..) {
+        if replica.write_all(bytes).await.is_ok() {
+            alive.push(replica);
+        }
+    }
+    *replicas = alive;
 }
 
 #[tokio::main]
@@ -90,6 +111,7 @@ async fn main() -> Result<()> {
         });
     }
 }
+
 async fn connect_to_master(master_host: &str, master_port: u16, listening_port: u16) -> Result<()> {
     let mut master = TcpStream::connect(format!("{}:{}", master_host, master_port)).await?;
     let mut buf = [0u8; 512];
@@ -127,6 +149,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
 
     Ok(())
 }
+
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
 
@@ -134,13 +157,14 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let mut in_multi = false;
     let mut queue: Vec<Command> = Vec::new();
     let mut watched_keys: Vec<(Bytes, u64)> = Vec::new();
+
     loop {
         if stream.read_buf(&mut buf).await? == 0 {
             break; // client closed connection
         }
 
         // Decode all complete commands currently in `buf`
-        'main: loop {
+        loop {
             let mut cursor = Cursor::new(&buf[..]);
             let mut decoder = Decoder::new(BufReader::new(&mut cursor));
 
@@ -149,7 +173,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
             };
 
             let consumed = cursor.position() as usize;
-            buf.advance(consumed);
+            let raw_cmd = buf.split_to(consumed);
 
             let resp = match Command::extract_command(val) {
                 Ok(command) => match command {
@@ -214,14 +238,23 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         let header = format!("${}\r\n", EMPTY_RDB.len());
                         stream.write_all(header.as_bytes()).await?;
                         stream.write_all(EMPTY_RDB).await?;
-                        continue;
-                    }
 
+                        let (_reader, writer) = stream.into_split();
+                        REPLICAS.lock().await.push(writer);
+                        return Ok(());
+                    }
                     cmd if in_multi => {
                         queue.push(cmd);
                         Value::String("QUEUED".to_string())
                     }
-                    cmd => execute_command(cmd).await,
+                    cmd => {
+                        let should_propagate = is_write_command(&cmd);
+                        let resp = execute_command(cmd).await;
+                        if should_propagate {
+                            propagate(&raw_cmd).await;
+                        }
+                        resp
+                    }
                 },
 
                 Err(err) => {
