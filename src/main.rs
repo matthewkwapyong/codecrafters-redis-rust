@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bytes::{Bytes, BytesMut,Buf};
+use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Decoder, Value, encode};
 use std::io::{BufReader, Cursor};
@@ -175,8 +175,13 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
             let consumed = cursor.position() as usize;
             buf.advance(consumed);
 
-            if let Ok(cmd) = Command::extract_command(val) {
-                let _ = execute_command(cmd).await;
+            match Command::extract_command(val) {
+                Ok(cmd) => {
+                    let _ = execute_command(cmd).await;
+                }
+                Err(e) => {
+                    eprintln!("replica extract_command error: {:?}", e);
+                }
             }
         }
 
@@ -187,6 +192,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
 
     Ok(())
 }
+
 async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>> {
     loop {
         if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
@@ -199,6 +205,7 @@ async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>
         }
     }
 }
+
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
 
