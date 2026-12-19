@@ -47,6 +47,8 @@ pub enum Command {
     WATCH(Vec<Bytes>),
     UNWATCH,
     INFO(Option<Bytes>),
+    REPLCONF,
+
 }
 
 impl Command {
@@ -297,6 +299,7 @@ impl Command {
                     let section = args.get(1).cloned().and_then(resp_to_bytes);
                     return Ok(Command::INFO(section));
                 }
+                "REPLCONF" => Ok(Command::REPLCONF),
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;

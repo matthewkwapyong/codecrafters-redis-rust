@@ -711,6 +711,7 @@ async fn execute_command(cmd: Command) -> Value {
                 Value::BufBulk(info.as_bytes().to_vec())
             }
         }
+        REPLCONF => Value::String("OK".to_string()),
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
     }
 }
