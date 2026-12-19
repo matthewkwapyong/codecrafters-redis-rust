@@ -108,9 +108,16 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
     master.write_all(&encode(&replconf_capa)).await?;
     let _ = master.read(&mut buf).await?;
 
+    // Step 3/3: Send PSYNC ? -1
+    let psync = Value::Array(vec![
+        Value::BufBulk(b"PSYNC".to_vec()),
+        Value::BufBulk(b"?".to_vec()),
+        Value::BufBulk(b"-1".to_vec()),
+    ]);
+    master.write_all(&encode(&psync)).await?;
+
     Ok(())
 }
-
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
 
