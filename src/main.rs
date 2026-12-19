@@ -4,7 +4,7 @@ use dashmap::DashMap;
 use resp::{Decoder, Value, encode};
 use std::io::{BufReader, Cursor};
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -24,6 +24,7 @@ static NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::ne
 static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMap::new);
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
+static IS_SLAVE: OnceLock<bool> = OnceLock::new();
 
 fn bump_version(key: &Bytes) {
     *KEY_VERSIONS.entry(key.clone()).or_insert(0) += 1;
@@ -35,6 +36,7 @@ async fn main() -> Result<()> {
 
     let args: Vec<String> = std::env::args().collect();
     let mut port: u16 = 6379;
+    let mut is_slave = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -43,9 +45,14 @@ async fn main() -> Result<()> {
                 port = p.parse::<u16>()?;
                 i += 1;
             }
+        } else if args[i] == "--replicaof" {
+            is_slave = true;
+            i += 1;
         }
         i += 1;
     }
+
+    let _ = IS_SLAVE.set(is_slave);
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), port)).await?;
     loop {
@@ -640,7 +647,13 @@ async fn execute_command(cmd: Command) -> Value {
             bump_version(&key);
             Value::Integer(new_num)
         }
-        INFO(_section) => Value::BufBulk(b"role:master".to_vec()),
+        INFO(_section) => {
+            if *IS_SLAVE.get().unwrap_or(&false) {
+                Value::BufBulk(b"role:slave".to_vec())
+            } else {
+                Value::BufBulk(b"role:master".to_vec())
+            }
+        }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
     }
 }
