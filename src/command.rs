@@ -46,6 +46,7 @@ pub enum Command {
     DISCARD,
     WATCH(Vec<Bytes>),
     UNWATCH,
+    INFO(Option<Bytes>),
 }
 
 impl Command {
@@ -292,6 +293,10 @@ impl Command {
                     return Ok(Command::WATCH(keys));
                 }
                 "UNWATCH" => Ok(Command::UNWATCH),
+                "INFO" => {
+                    let section = args.get(1).cloned().and_then(resp_to_bytes);
+                    return Ok(Command::INFO(section));
+                }
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;

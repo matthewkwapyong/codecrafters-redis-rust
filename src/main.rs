@@ -640,6 +640,7 @@ async fn execute_command(cmd: Command) -> Value {
             bump_version(&key);
             Value::Integer(new_num)
         }
+        INFO(_section) => Value::BufBulk(b"role:master".to_vec()),
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
     }
 }
