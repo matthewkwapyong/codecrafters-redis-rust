@@ -651,7 +651,12 @@ async fn execute_command(cmd: Command) -> Value {
             if *IS_SLAVE.get().unwrap_or(&false) {
                 Value::BufBulk(b"role:slave".to_vec())
             } else {
-                Value::BufBulk(b"role:master".to_vec())
+                let info = concat!(
+                    "role:master\r\n",
+                    "master_replid:8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb\r\n",
+                    "master_repl_offset:0"
+                );
+                Value::BufBulk(info.as_bytes().to_vec())
             }
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
