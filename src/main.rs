@@ -36,7 +36,7 @@ async fn main() -> Result<()> {
 
     let args: Vec<String> = std::env::args().collect();
     let mut port: u16 = 6379;
-    let mut is_slave = false;
+    let mut replicaof: Option<(String, u16)> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -46,15 +46,31 @@ async fn main() -> Result<()> {
                 i += 1;
             }
         } else if args[i] == "--replicaof" {
-            is_slave = true;
-            i += 1;
+            if let Some(val) = args.get(i + 1) {
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                if parts.len() == 2 {
+                    let master_host = parts[0].to_string();
+                    let master_port = parts[1].parse::<u16>()?;
+                    replicaof = Some((master_host, master_port));
+                }
+                i += 1;
+            }
         }
         i += 1;
     }
 
-    let _ = IS_SLAVE.set(is_slave);
+    let _ = IS_SLAVE.set(replicaof.is_some());
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), port)).await?;
+
+    if let Some((master_host, master_port)) = replicaof {
+        tokio::spawn(async move {
+            if let Err(e) = connect_to_master(&master_host, master_port, port).await {
+                eprintln!("Error connecting to master: {}", e);
+            }
+        });
+    }
+
     loop {
         let (socket, addr) = listener.accept().await?;
         println!("Accepted connection from {:?}", addr);
@@ -64,6 +80,16 @@ async fn main() -> Result<()> {
             }
         });
     }
+}
+
+async fn connect_to_master(master_host: &str, master_port: u16, _listening_port: u16) -> Result<()> {
+    let mut master = TcpStream::connect(format!("{}:{}", master_host, master_port)).await?;
+
+    // Step 1/3: Send PING
+    let ping = Value::Array(vec![Value::BufBulk(b"PING".to_vec())]);
+    master.write_all(&encode(&ping)).await?;
+
+    Ok(())
 }
 
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
