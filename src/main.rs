@@ -207,6 +207,16 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
         while let Some((val, consumed)) = decode_resp_command(&buf) {
             buf.advance(consumed);
 
+            if is_replconf_getack(&val) {
+                let ack = Value::Array(vec![
+                    Value::BufBulk(b"REPLCONF".to_vec()),
+                    Value::BufBulk(b"ACK".to_vec()),
+                    Value::BufBulk(b"0".to_vec()),
+                ]);
+                master.write_all(&encode(&ack)).await?;
+                continue;
+            }
+
             match Command::extract_command(val) {
                 Ok(cmd) => {
                     let _ = execute_command(cmd).await;
@@ -221,10 +231,25 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
             break;
         }
     }
-
     Ok(())
 }
 
+fn is_replconf_getack(val: &Value) -> bool {
+    let Value::Array(items) = val else {
+        return false;
+    };
+    if items.len() < 2 {
+        return false;
+    }
+    let matches_arg = |v: &Value, expected: &str| match v {
+        Value::Bulk(s) | Value::String(s) => s.eq_ignore_ascii_case(expected),
+        Value::BufBulk(b) => std::str::from_utf8(b)
+            .map(|s| s.eq_ignore_ascii_case(expected))
+            .unwrap_or(false),
+        _ => false,
+    };
+    matches_arg(&items[0], "REPLCONF") && matches_arg(&items[1], "GETACK")
+}
 async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>> {
     loop {
         if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
