@@ -114,12 +114,12 @@ async fn main() -> Result<()> {
 
 async fn connect_to_master(master_host: &str, master_port: u16, listening_port: u16) -> Result<()> {
     let mut master = TcpStream::connect(format!("{}:{}", master_host, master_port)).await?;
-    let mut buf = [0u8; 512];
+    let mut buf = BytesMut::with_capacity(4096);
 
     // Step 1/3: Send PING and wait for +PONG\r\n
     let ping = Value::Array(vec![Value::BufBulk(b"PING".to_vec())]);
     master.write_all(&encode(&ping)).await?;
-    let _ = master.read(&mut buf).await?;
+    read_line(&mut master, &mut buf).await?;
 
     // Step 2/3a: Send REPLCONF listening-port <PORT> and wait for +OK\r\n
     let replconf_port = Value::Array(vec![
@@ -128,7 +128,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
         Value::BufBulk(listening_port.to_string().into_bytes()),
     ]);
     master.write_all(&encode(&replconf_port)).await?;
-    let _ = master.read(&mut buf).await?;
+    read_line(&mut master, &mut buf).await?;
 
     // Step 2/3b: Send REPLCONF capa psync2 and wait for +OK\r\n
     let replconf_capa = Value::Array(vec![
@@ -137,7 +137,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
         Value::BufBulk(b"psync2".to_vec()),
     ]);
     master.write_all(&encode(&replconf_capa)).await?;
-    let _ = master.read(&mut buf).await?;
+    read_line(&mut master, &mut buf).await?;
 
     // Step 3/3: Send PSYNC ? -1
     let psync = Value::Array(vec![
@@ -147,9 +147,59 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
     ]);
     master.write_all(&encode(&psync)).await?;
 
+    // Read +FULLRESYNC <REPL_ID> 0\r\n
+    read_line(&mut master, &mut buf).await?;
+
+    // Read RDB header: $<len>\r\n
+    let rdb_header = read_line(&mut master, &mut buf).await?;
+    let rdb_len: usize = std::str::from_utf8(&rdb_header[1..])?.trim().parse()?;
+
+    // Read exactly `rdb_len` bytes of RDB binary data (no trailing \r\n)
+    while buf.len() < rdb_len {
+        if master.read_buf(&mut buf).await? == 0 {
+            return Ok(());
+        }
+    }
+    buf.advance(rdb_len);
+
+    // Process propagated commands (any leftover bytes in `buf` are handled first!)
+    loop {
+        loop {
+            let mut cursor = Cursor::new(&buf[..]);
+            let mut decoder = Decoder::new(BufReader::new(&mut cursor));
+
+            let Ok(val) = decoder.decode() else {
+                break; // incomplete frame; wait for more bytes
+            };
+
+            let consumed = cursor.position() as usize;
+            buf.advance(consumed);
+
+            if let Ok(cmd) = Command::extract_command(val) {
+                let _ = execute_command(cmd).await;
+            }
+        }
+
+        if master.read_buf(&mut buf).await? == 0 {
+            break;
+        }
+    }
+
     Ok(())
 }
 
+async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>> {
+    loop {
+        if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
+            let line = buf.split_to(pos).to_vec();
+            buf.advance(2); // skip \r\n
+            return Ok(line);
+        }
+        if stream.read_buf(buf).await? == 0 {
+            anyhow::bail!("unexpected EOF from master");
+        }
+    }
+}
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
 
