@@ -81,13 +81,32 @@ async fn main() -> Result<()> {
         });
     }
 }
-
-async fn connect_to_master(master_host: &str, master_port: u16, _listening_port: u16) -> Result<()> {
+async fn connect_to_master(master_host: &str, master_port: u16, listening_port: u16) -> Result<()> {
     let mut master = TcpStream::connect(format!("{}:{}", master_host, master_port)).await?;
+    let mut buf = [0u8; 512];
 
-    // Step 1/3: Send PING
+    // Step 1/3: Send PING and wait for +PONG\r\n
     let ping = Value::Array(vec![Value::BufBulk(b"PING".to_vec())]);
     master.write_all(&encode(&ping)).await?;
+    let _ = master.read(&mut buf).await?;
+
+    // Step 2/3a: Send REPLCONF listening-port <PORT> and wait for +OK\r\n
+    let replconf_port = Value::Array(vec![
+        Value::BufBulk(b"REPLCONF".to_vec()),
+        Value::BufBulk(b"listening-port".to_vec()),
+        Value::BufBulk(listening_port.to_string().into_bytes()),
+    ]);
+    master.write_all(&encode(&replconf_port)).await?;
+    let _ = master.read(&mut buf).await?;
+
+    // Step 2/3b: Send REPLCONF capa psync2 and wait for +OK\r\n
+    let replconf_capa = Value::Array(vec![
+        Value::BufBulk(b"REPLCONF".to_vec()),
+        Value::BufBulk(b"capa".to_vec()),
+        Value::BufBulk(b"psync2".to_vec()),
+    ]);
+    master.write_all(&encode(&replconf_capa)).await?;
+    let _ = master.read(&mut buf).await?;
 
     Ok(())
 }
