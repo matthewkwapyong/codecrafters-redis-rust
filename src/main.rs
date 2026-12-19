@@ -1,8 +1,7 @@
 use anyhow::Result;
 use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
-use resp::{Decoder, Value, encode};
-use std::io::{BufReader, Cursor};
+use resp::{Value, encode};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
@@ -58,6 +57,36 @@ async fn propagate(bytes: &[u8]) {
         }
     }
     *replicas = alive;
+}
+
+/// Decodes one RESP array of bulk strings from `buf`, returning (Value, bytes_consumed).
+/// Returns `None` if `buf` doesn't contain a complete frame yet.
+fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
+    if buf.first() != Some(&b'*') {
+        return None;
+    }
+
+    let first_crlf = buf.windows(2).position(|w| w == b"\r\n")?;
+    let count: usize = std::str::from_utf8(&buf[1..first_crlf]).ok()?.parse().ok()?;
+    let mut pos = first_crlf + 2;
+
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        if buf.get(pos) != Some(&b'$') {
+            return None;
+        }
+        let crlf = buf[pos..].windows(2).position(|w| w == b"\r\n")?;
+        let len: usize = std::str::from_utf8(&buf[pos + 1..pos + crlf]).ok()?.parse().ok()?;
+        pos += crlf + 2;
+
+        if buf.len() < pos + len + 2 {
+            return None; // incomplete bulk string
+        }
+        items.push(Value::BufBulk(buf[pos..pos + len].to_vec()));
+        pos += len + 2; // skip payload + \r\n
+    }
+
+    Some((Value::Array(items), pos))
 }
 
 #[tokio::main]
@@ -164,15 +193,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
 
     // Process propagated commands (any leftover bytes in `buf` are handled first!)
     loop {
-        loop {
-            let mut cursor = Cursor::new(&buf[..]);
-            let mut decoder = Decoder::new(BufReader::new(&mut cursor));
-
-            let Ok(val) = decoder.decode() else {
-                break; // incomplete frame; wait for more bytes
-            };
-
-            let consumed = cursor.position() as usize;
+        while let Some((val, consumed)) = decode_resp_command(&buf) {
             buf.advance(consumed);
 
             match Command::extract_command(val) {
@@ -220,15 +241,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         }
 
         // Decode all complete commands currently in `buf`
-        loop {
-            let mut cursor = Cursor::new(&buf[..]);
-            let mut decoder = Decoder::new(BufReader::new(&mut cursor));
-
-            let Ok(val) = decoder.decode() else {
-                break; // incomplete frame; wait for more bytes
-            };
-
-            let consumed = cursor.position() as usize;
+        while let Some((val, consumed)) = decode_resp_command(&buf) {
             let raw_cmd = buf.split_to(consumed);
 
             let resp = match Command::extract_command(val) {
