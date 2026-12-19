@@ -25,6 +25,7 @@ static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMa
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
 static IS_SLAVE: OnceLock<bool> = OnceLock::new();
+const MASTER_REPLID: &str = "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb";
 
 fn bump_version(key: &Bytes) {
     *KEY_VERSIONS.entry(key.clone()).or_insert(0) += 1;
@@ -712,6 +713,7 @@ async fn execute_command(cmd: Command) -> Value {
             }
         }
         REPLCONF => Value::String("OK".to_string()),
+        PSYNC => Value::String(format!("FULLRESYNC {} 0", MASTER_REPLID)),
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH => unreachable!(),
     }
 }

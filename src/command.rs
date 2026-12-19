@@ -48,6 +48,7 @@ pub enum Command {
     UNWATCH,
     INFO(Option<Bytes>),
     REPLCONF,
+    PSYNC
 
 }
 
@@ -300,6 +301,7 @@ impl Command {
                     return Ok(Command::INFO(section));
                 }
                 "REPLCONF" => Ok(Command::REPLCONF),
+                "PSYNC" => Ok(Command::PSYNC),
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;
