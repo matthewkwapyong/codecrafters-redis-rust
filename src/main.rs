@@ -203,6 +203,7 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
     buf.advance(rdb_len);
 
     // Process propagated commands (any leftover bytes in `buf` are handled first!)
+    let mut offset: usize = 0;
     loop {
         while let Some((val, consumed)) = decode_resp_command(&buf) {
             buf.advance(consumed);
@@ -211,20 +212,21 @@ async fn connect_to_master(master_host: &str, master_port: u16, listening_port: 
                 let ack = Value::Array(vec![
                     Value::BufBulk(b"REPLCONF".to_vec()),
                     Value::BufBulk(b"ACK".to_vec()),
-                    Value::BufBulk(b"0".to_vec()),
+                    Value::BufBulk(offset.to_string().into_bytes()),
                 ]);
                 master.write_all(&encode(&ack)).await?;
-                continue;
+            } else {
+                match Command::extract_command(val) {
+                    Ok(cmd) => {
+                        let _ = execute_command(cmd).await;
+                    }
+                    Err(e) => {
+                        eprintln!("replica extract_command error: {:?}", e);
+                    }
+                }
             }
 
-            match Command::extract_command(val) {
-                Ok(cmd) => {
-                    let _ = execute_command(cmd).await;
-                }
-                Err(e) => {
-                    eprintln!("replica extract_command error: {:?}", e);
-                }
-            }
+            offset += consumed;
         }
 
         if master.read_buf(&mut buf).await? == 0 {
