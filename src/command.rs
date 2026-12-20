@@ -306,6 +306,7 @@ impl Command {
                 "REPLCONF" => Ok(Command::REPLCONF),
                 "PSYNC" => Ok(Command::PSYNC),
                 "WAIT" => {
+                	println!("{:?}",&args);
                     let mut args = args.into_iter();
                     let numreplicas = args
                         .next()
