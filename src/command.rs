@@ -345,7 +345,7 @@ impl Command {
                     }
                 
                     let param = args
-                        .get(1)
+                        .get(2)
                         .and_then(|v| match v {
                             Value::Bulk(s) | Value::String(s) => Some(s.clone()),
                             _ => None,
