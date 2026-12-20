@@ -3,6 +3,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Value, encode};
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,7 +26,14 @@ static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMa
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
 static IS_SLAVE: OnceLock<bool> = OnceLock::new();
-static REPLICAS: LazyLock<Mutex<Vec<OwnedWriteHalf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+struct Replica {
+    writer: OwnedWriteHalf,
+    ack_offset: Arc<AtomicUsize>,
+}
+
+static REPLICAS: LazyLock<Mutex<Vec<Replica>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+static MASTER_OFFSET: AtomicUsize = AtomicUsize::new(0);
+static ACK_NOTIFY: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 const MASTER_REPLID: &str = "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb";
 const EMPTY_RDB: &[u8] = &[
@@ -47,12 +55,17 @@ fn is_write_command(cmd: &Command) -> bool {
         SET { .. } | RPUSH(..) | LPUSH(..) | LPOP(..) | BLPOP { .. } | XADD { .. } | INCR(..)
     )
 }
-
 async fn propagate(bytes: &[u8]) {
     let mut replicas = REPLICAS.lock().await;
+    if replicas.is_empty() {
+        return;
+    }
+
+    MASTER_OFFSET.fetch_add(bytes.len(), Ordering::SeqCst);
+
     let mut alive = Vec::with_capacity(replicas.len());
     for mut replica in replicas.drain(..) {
-        if replica.write_all(bytes).await.is_ok() {
+        if replica.writer.write_all(bytes).await.is_ok() {
             alive.push(replica);
         }
     }
@@ -346,8 +359,31 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         stream.write_all(header.as_bytes()).await?;
                         stream.write_all(EMPTY_RDB).await?;
 
-                        let (_reader, writer) = stream.into_split();
-                        REPLICAS.lock().await.push(writer);
+                        let (mut reader, writer) = stream.into_split();
+                        let ack_offset = Arc::new(AtomicUsize::new(0));
+                        let ack_clone = ack_offset.clone();
+
+                        REPLICAS.lock().await.push(Replica { writer, ack_offset });
+
+                        tokio::spawn(async move {
+                            let mut buf = BytesMut::with_capacity(1024);
+                            loop {
+                                match reader.read_buf(&mut buf).await {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {
+                                        while let Some((val, consumed)) = decode_resp_command(&buf)
+                                        {
+                                            buf.advance(consumed);
+                                            if let Some(offset) = parse_replconf_ack(&val) {
+                                                ack_clone.store(offset, Ordering::SeqCst);
+                                                ACK_NOTIFY.notify_waiters();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        });
+
                         return Ok(());
                     }
                     cmd if in_multi => {
@@ -872,11 +908,70 @@ async fn execute_command(cmd: Command) -> Value {
         }
         REPLCONF => Value::String("OK".to_string()),
         WAIT {
-            numreplicas: _,
-            timeout: _,
-        } => {
-            let count = REPLICAS.lock().await.len() as i64;
-            Value::Integer(count)
+            numreplicas,
+            timeout: timeout_ms,
+        } => 'arm: {
+            let target_offset = MASTER_OFFSET.load(Ordering::SeqCst);
+
+            let (total_replicas, already_acked) = {
+                let replicas = REPLICAS.lock().await;
+                let count = replicas
+                    .iter()
+                    .filter(|r| r.ack_offset.load(Ordering::SeqCst) >= target_offset)
+                    .count();
+                (replicas.len(), count)
+            };
+
+            // Fast paths: no replicas, no pending writes, or enough already synced
+            if total_replicas == 0 || target_offset == 0 || already_acked >= numreplicas {
+                break 'arm Value::Integer(if target_offset == 0 {
+                    total_replicas as i64
+                } else {
+                    already_acked as i64
+                });
+            }
+
+            // Ask all replicas for their current offset
+            let getack = encode(&Value::Array(vec![
+                Value::BufBulk(b"REPLCONF".to_vec()),
+                Value::BufBulk(b"GETACK".to_vec()),
+                Value::BufBulk(b"*".to_vec()),
+            ]));
+            {
+                let mut replicas = REPLICAS.lock().await;
+                let mut alive = Vec::with_capacity(replicas.len());
+                for mut replica in replicas.drain(..) {
+                    if replica.writer.write_all(&getack).await.is_ok() {
+                        alive.push(replica);
+                    }
+                }
+                *replicas = alive;
+            }
+
+            // Wait until `numreplicas` ACK >= `target_offset`, or timeout expires
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+            let mut acked = 0;
+            loop {
+                let notified = ACK_NOTIFY.notified();
+                {
+                    let replicas = REPLICAS.lock().await;
+                    acked = replicas
+                        .iter()
+                        .filter(|r| r.ack_offset.load(Ordering::SeqCst) >= target_offset)
+                        .count();
+                }
+                if acked >= numreplicas {
+                    break;
+                }
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    break;
+                }
+            }
+
+            // GETACK itself counts toward the master's offset for subsequent WAITs
+            MASTER_OFFSET.fetch_add(getack.len(), Ordering::SeqCst);
+
+            Value::Integer(acked as i64)
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC => unreachable!(),
     }
@@ -888,5 +983,31 @@ fn resp_to_bytes(val: Value) -> Option<Bytes> {
         Value::BufBulk(buf) => Some(Bytes::from(buf)),
         Value::Integer(i) => Some(Bytes::from(i.to_string())),
         _ => None,
+    }
+}
+
+fn parse_replconf_ack(val: &Value) -> Option<usize> {
+    fn to_str(v: &Value) -> Option<&str> {
+        match v {
+            Value::Bulk(s) | Value::String(s) => Some(s.as_str()),
+            Value::BufBulk(b) => std::str::from_utf8(b).ok(),
+            _ => None,
+        }
+    }
+
+    let Value::Array(items) = val else {
+        return None;
+    };
+    if items.len() < 3 {
+        return None;
+    }
+
+    let cmd = to_str(&items[0])?;
+    let sub = to_str(&items[1])?;
+    let off = to_str(&items[2])?;
+    if cmd.eq_ignore_ascii_case("REPLCONF") && sub.eq_ignore_ascii_case("ACK") {
+        off.parse::<usize>().ok()
+    } else {
+        None
     }
 }
