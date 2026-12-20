@@ -871,6 +871,13 @@ async fn execute_command(cmd: Command) -> Value {
             }
         }
         REPLCONF => Value::String("OK".to_string()),
+        WAIT {
+            numreplicas: _,
+            timeout: _,
+        } => {
+            let count = REPLICAS.lock().await.len() as i64;
+            Value::Integer(count)
+        }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC => unreachable!(),
     }
 }

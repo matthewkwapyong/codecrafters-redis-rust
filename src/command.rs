@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use bytes::Bytes;
 use resp::Value;
 
@@ -48,8 +48,11 @@ pub enum Command {
     UNWATCH,
     INFO(Option<Bytes>),
     REPLCONF,
-    PSYNC
-
+    PSYNC,
+    WAIT {
+        numreplicas: usize,
+        timeout: u64,
+    },
 }
 
 impl Command {
@@ -302,6 +305,32 @@ impl Command {
                 }
                 "REPLCONF" => Ok(Command::REPLCONF),
                 "PSYNC" => Ok(Command::PSYNC),
+                "WAIT" => {
+                    let mut args = args.into_iter();
+                    let numreplicas = args
+                        .next()
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => s.parse::<usize>().ok(),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'WAIT' command")
+                        })?;
+                    let timeout = args
+                        .next()
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => s.parse::<u64>().ok(),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'WAIT' command")
+                        })?;
+                    Ok(Command::WAIT {
+                        numreplicas,
+                        timeout,
+                    })
+                }
+
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;
