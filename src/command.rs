@@ -333,7 +333,7 @@ impl Command {
                 }
                 "CONFIG" => {
                     let subcmd = args
-                        .get(0)
+                        .get(1)
                         .and_then(|v| match v {
                             Value::Bulk(s) | Value::String(s) => Some(s.as_str()),
                             _ => None,
