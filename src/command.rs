@@ -307,7 +307,7 @@ impl Command {
                 "PSYNC" => Ok(Command::PSYNC),
                 "WAIT" => {
                 	println!("{:?}",&args);
-                    let mut args = args.into_iter();
+                    let mut args =  args.into_iter().skip(1);
                     let numreplicas = args
                         .next()
                         .and_then(|v| match v {
