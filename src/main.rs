@@ -995,6 +995,7 @@ async fn execute_command(cmd: Command) -> Value {
             Value::Integer(acked as i64)
         }
         CONFIG(param) => {
+       	println!("{}",param);
             if param.eq_ignore_ascii_case("dir") {
                 let val = RDB_DIR.get().cloned().unwrap_or_default();
                 Value::Array(vec![
