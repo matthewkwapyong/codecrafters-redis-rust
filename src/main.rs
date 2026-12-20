@@ -26,6 +26,10 @@ static STREAM: LazyLock<DashMap<Bytes, Vec<StreamEntry>>> = LazyLock::new(DashMa
 static STREAM_NOTIFY: LazyLock<DashMap<Bytes, Arc<Notify>>> = LazyLock::new(DashMap::new);
 static KEY_VERSIONS: LazyLock<DashMap<Bytes, u64>> = LazyLock::new(DashMap::new);
 static IS_SLAVE: OnceLock<bool> = OnceLock::new();
+
+static RDB_DIR: OnceLock<String> = OnceLock::new();
+static RDB_FILENAME: OnceLock<String> = OnceLock::new();
+
 struct Replica {
     writer: OwnedWriteHalf,
     ack_offset: Arc<AtomicUsize>,
@@ -121,6 +125,9 @@ async fn main() -> Result<()> {
     let mut port: u16 = 6379;
     let mut replicaof: Option<(String, u16)> = None;
 
+    let mut dir = String::new();
+    let mut dbfilename = String::new();
+
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--port" {
@@ -138,9 +145,23 @@ async fn main() -> Result<()> {
                 }
                 i += 1;
             }
+        } else if args[i] == "--dir" {
+            if let Some(d) = args.get(i + 1) {
+                dir = d.clone();
+                i += 1;
+            }
+        } else if args[i] == "--dbfilename" {
+            if let Some(f) = args.get(i + 1) {
+                dbfilename = f.clone();
+                i += 1;
+            }
         }
         i += 1;
     }
+
+    let _ = IS_SLAVE.set(replicaof.is_some());
+    let _ = RDB_DIR.set(dir);
+    let _ = RDB_FILENAME.set(dbfilename);
 
     let _ = IS_SLAVE.set(replicaof.is_some());
 
@@ -972,6 +993,23 @@ async fn execute_command(cmd: Command) -> Value {
             MASTER_OFFSET.fetch_add(getack.len(), Ordering::SeqCst);
 
             Value::Integer(acked as i64)
+        }
+        CONFIG(param) => {
+            if param.eq_ignore_ascii_case("dir") {
+                let val = RDB_DIR.get().cloned().unwrap_or_default();
+                Value::Array(vec![
+                    Value::BufBulk(b"dir".to_vec()),
+                    Value::BufBulk(val.into_bytes()),
+                ])
+            } else if param.eq_ignore_ascii_case("dbfilename") {
+                let val = RDB_FILENAME.get().cloned().unwrap_or_default();
+                Value::Array(vec![
+                    Value::BufBulk(b"dbfilename".to_vec()),
+                    Value::BufBulk(val.into_bytes()),
+                ])
+            } else {
+                Value::Array(vec![])
+            }
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC => unreachable!(),
     }
