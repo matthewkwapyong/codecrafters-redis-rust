@@ -13,6 +13,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
 
 mod command;
+mod rdb;
 use command::{Command, Command::*};
 pub struct StreamEntry {
     pub id: (u64, u64), // (milliseconds, sequence)
@@ -160,8 +161,10 @@ async fn main() -> Result<()> {
     }
 
     let _ = IS_SLAVE.set(replicaof.is_some());
-    let _ = RDB_DIR.set(dir);
-    let _ = RDB_FILENAME.set(dbfilename);
+    let _ = RDB_DIR.set(dir.clone());
+    let _ = RDB_FILENAME.set(dbfilename.clone());
+
+    rdb::load_rdb(&dir, &dbfilename, &STORE);
 
     let _ = IS_SLAVE.set(replicaof.is_some());
 
@@ -995,7 +998,6 @@ async fn execute_command(cmd: Command) -> Value {
             Value::Integer(acked as i64)
         }
         CONFIG(param) => {
-       	println!("{}",param);
             if param.eq_ignore_ascii_case("dir") {
                 let val = RDB_DIR.get().cloned().unwrap_or_default();
                 Value::Array(vec![
@@ -1010,6 +1012,17 @@ async fn execute_command(cmd: Command) -> Value {
                 ])
             } else {
                 Value::Array(vec![])
+            }
+        }
+        KEYS(pattern) => {
+            if pattern == "*" {
+                let keys: Vec<Value> = STORE
+                    .iter()
+                    .map(|entry| Value::BufBulk(entry.key().to_vec()))
+                    .collect();
+                Value::Array(keys)
+            } else {
+                Value::Array(Vec::new())
             }
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC => unreachable!(),

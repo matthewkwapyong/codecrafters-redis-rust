@@ -54,6 +54,7 @@ pub enum Command {
         timeout: u64,
     },
     CONFIG(String),
+    KEYS(String),
 }
 
 impl Command {
@@ -338,23 +339,39 @@ impl Command {
                             Value::Bulk(s) | Value::String(s) => Some(s.as_str()),
                             _ => None,
                         })
-                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'CONFIG' command"))?;
-                
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'CONFIG' command")
+                        })?;
+
                     if !subcmd.eq_ignore_ascii_case("GET") {
                         return Err(anyhow!("ERR unknown subcommand '{}'", subcmd));
                     }
-                
+
                     let param = args
                         .get(2)
                         .and_then(|v| match v {
                             Value::Bulk(s) | Value::String(s) => Some(s.clone()),
                             _ => None,
                         })
-                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'CONFIG GET' command"))?;
-                
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'CONFIG GET' command")
+                        })?;
+
                     Ok(Command::CONFIG(param))
                 }
+                "KEYS" => {
+                    let pattern = args
+                        .get(1)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'KEYS' command")
+                        })?;
 
+                    Ok(Command::KEYS(pattern))
+                }
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;
