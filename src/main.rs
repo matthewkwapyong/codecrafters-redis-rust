@@ -126,53 +126,86 @@ fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("Logs from your program will appear here!");
-
     let args: Vec<String> = std::env::args().collect();
-    let mut port: u16 = 6379;
-    let mut replicaof: Option<(String, u16)> = None;
-    let mut dir = std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut dbfilename = String::new();
-
-    let mut i = 1;
-    while i < args.len() {
-        if args[i] == "--port" {
-            if let Some(p) = args.get(i + 1) {
-                port = p.parse::<u16>()?;
-                i += 1;
-            }
-        } else if args[i] == "--replicaof" {
-            if let Some(val) = args.get(i + 1) {
-                let parts: Vec<&str> = val.split_whitespace().collect();
-                if parts.len() == 2 {
-                    let master_host = parts[0].to_string();
-                    let master_port = parts[1].parse::<u16>()?;
-                    replicaof = Some((master_host, master_port));
+        let mut port: u16 = 6379;
+        let mut replicaof: Option<(String, u16)> = None;
+        let mut dir = std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut dbfilename = String::new();
+        let mut appendonly = "no".to_string();
+        let mut appenddirname = "appendonlydir".to_string();
+        let mut appendfilename = "appendonly.aof".to_string();
+        let mut appendfsync = "everysec".to_string();
+    
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--port" => {
+                    if let Some(p) = args.get(i + 1) {
+                        port = p.parse::<u16>()?;
+                        i += 1;
+                    }
                 }
-                i += 1;
+                "--replicaof" => {
+                    if let Some(val) = args.get(i + 1) {
+                        let parts: Vec<&str> = val.split_whitespace().collect();
+                        if parts.len() == 2 {
+                            let master_host = parts[0].to_string();
+                            let master_port = parts[1].parse::<u16>()?;
+                            replicaof = Some((master_host, master_port));
+                        }
+                        i += 1;
+                    }
+                }
+                "--dir" => {
+                    if let Some(d) = args.get(i + 1) {
+                        dir = d.clone();
+                        i += 1;
+                    }
+                }
+                "--dbfilename" => {
+                    if let Some(f) = args.get(i + 1) {
+                        dbfilename = f.clone();
+                        i += 1;
+                    }
+                }
+                "--appendonly" => {
+                    if let Some(v) = args.get(i + 1) {
+                        appendonly = v.clone();
+                        i += 1;
+                    }
+                }
+                "--appenddirname" => {
+                    if let Some(v) = args.get(i + 1) {
+                        appenddirname = v.clone();
+                        i += 1;
+                    }
+                }
+                "--appendfilename" => {
+                    if let Some(v) = args.get(i + 1) {
+                        appendfilename = v.clone();
+                        i += 1;
+                    }
+                }
+                "--appendfsync" => {
+                    if let Some(v) = args.get(i + 1) {
+                        appendfsync = v.clone();
+                        i += 1;
+                    }
+                }
+                _ => {}
             }
-        } else if args[i] == "--dir" {
-            if let Some(d) = args.get(i + 1) {
-                dir = d.clone();
-                i += 1;
-            }
-        } else if args[i] == "--dbfilename" {
-            if let Some(f) = args.get(i + 1) {
-                dbfilename = f.clone();
-                i += 1;
-            }
+            i += 1;
         }
-        i += 1;
-    }
-
-    let _ = IS_SLAVE.set(replicaof.is_some());
-    let _ = RDB_DIR.set(dir.clone());
-    let _ = RDB_FILENAME.set(dbfilename.clone());
-    let _ = APPENDONLY.set("no".to_string());
-    let _ = APPENDDIRNAME.set("appendonlydir".to_string());
-    let _ = APPENDFILENAME.set("appendonly.aof".to_string());
-    let _ = APPENDFSYNC.set("everysec".to_string());
+    
+        let _ = IS_SLAVE.set(replicaof.is_some());
+        let _ = RDB_DIR.set(dir.clone());
+        let _ = RDB_FILENAME.set(dbfilename.clone());
+        let _ = APPENDONLY.set(appendonly);
+        let _ = APPENDDIRNAME.set(appenddirname);
+        let _ = APPENDFILENAME.set(appendfilename);
+        let _ = APPENDFSYNC.set(appendfsync);
 
     rdb::load_rdb(&dir, &dbfilename, &STORE);
 
