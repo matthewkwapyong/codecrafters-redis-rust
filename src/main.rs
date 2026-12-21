@@ -130,8 +130,9 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let mut port: u16 = 6379;
     let mut replicaof: Option<(String, u16)> = None;
-
-    let mut dir = String::new();
+    let mut dir = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut dbfilename = String::new();
 
     let mut i = 1;
@@ -164,21 +165,17 @@ async fn main() -> Result<()> {
         }
         i += 1;
     }
-    let mut dir = std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut dbfilename = String::new();
 
+    let _ = IS_SLAVE.set(replicaof.is_some());
+    let _ = RDB_DIR.set(dir.clone());
+    let _ = RDB_FILENAME.set(dbfilename.clone());
     let _ = APPENDONLY.set("no".to_string());
     let _ = APPENDDIRNAME.set("appendonlydir".to_string());
     let _ = APPENDFILENAME.set("appendonly.aof".to_string());
     let _ = APPENDFSYNC.set("everysec".to_string());
 
-    let _ = IS_SLAVE.set(replicaof.is_some());
-    let _ = RDB_DIR.set(dir.clone());
-    let _ = RDB_FILENAME.set(dbfilename.clone());
-
     rdb::load_rdb(&dir, &dbfilename, &STORE);
+
 
     let _ = IS_SLAVE.set(replicaof.is_some());
 
