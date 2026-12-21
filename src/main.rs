@@ -1264,14 +1264,28 @@ async fn execute_command(cmd: Command) -> Value {
 
             Value::Integer(count as i64)
         }
-        ACL(subcommand) => match subcommand.as_str() {
-                    "WHOAMI" => Value::BufBulk(b"default".to_vec()),
-                    _ => Value::Error(format!(
-                        "ERR unknown subcommand '{}'. Try ACL HELP.",
-                        subcommand
-                    )),
-                },
-        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => unreachable!(),
+        ACL(subcommand, sub_args) => match subcommand.as_str() {
+            "WHOAMI" => Value::BufBulk(b"default".to_vec()),
+            "GETUSER" => {
+                if sub_args.is_empty() {
+                    Value::Error(
+                        "ERR wrong number of arguments for 'acl|getuser' command".to_string(),
+                    )
+                } else {
+                    Value::Array(vec![
+                        Value::BufBulk(b"flags".to_vec()),
+                        Value::Array(vec![]),
+                    ])
+                }
+            }
+            _ => Value::Error(format!(
+                "ERR unknown subcommand '{}'. Try ACL HELP.",
+                subcommand
+            )),
+        },
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => {
+            unreachable!()
+        }
     }
 }
 

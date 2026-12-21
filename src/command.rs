@@ -58,8 +58,7 @@ pub enum Command {
     SUBSCRIBE(String),
     PUBLISH(String, String),
     UNSUBSCRIBE(Vec<String>),
-    ACL(String),
-}
+    ACL(String, Vec<String>),}
 
 impl Command {
     pub fn extract_command(value: Value) -> Result<Command> {
@@ -430,9 +429,19 @@ impl Command {
                             Value::Bulk(s) | Value::String(s) => Some(s.to_ascii_uppercase()),
                             _ => None,
                         })
-                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'ACL' command"))?;
-                
-                    Ok(Command::ACL(subcommand))
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'ACL' command")
+                        })?;
+
+                    let sub_args: Vec<String> = args[2..]
+                        .iter()
+                        .filter_map(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .collect();
+
+                    Ok(Command::ACL(subcommand, sub_args))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
