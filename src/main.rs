@@ -457,9 +457,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let mut subscribed_channels: HashSet<String> = HashSet::new();
     loop {
-        if stream.read_buf(&mut buf).await? == 0 {
-            break; // client closed connection
-        }
+        
         tokio::select! {
             res = stream.read_buf(&mut buf) => {
                 if res? == 0 {
