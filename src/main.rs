@@ -153,6 +153,31 @@ fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
     Some((Value::Array(items), pos))
 }
 
+async fn replay_aof(aof_path: &Path) -> Result<()> {
+    let Ok(data) = std::fs::read(aof_path) else {
+        return Ok(());
+    };
+
+    let mut pos = 0;
+    while pos < data.len() {
+        let Some((val, consumed)) = decode_resp_command(&data[pos..]) else {
+            break;
+        };
+        pos += consumed;
+
+        match Command::extract_command(val) {
+            Ok(cmd) => {
+                let _ = execute_command(cmd).await;
+            }
+            Err(e) => {
+                eprintln!("AOF replay extract_command error: {:?}", e);
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("Logs from your program will appear here!");
@@ -254,6 +279,11 @@ async fn main() -> Result<()> {
         };
 
         let aof_path = aof_dir.join(&aof_filename);
+
+        if aof_path.exists() {
+            replay_aof(&aof_path).await?;
+        }
+
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
