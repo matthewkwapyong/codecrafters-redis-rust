@@ -2,6 +2,7 @@ use anyhow::Result;
 use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Value, encode};
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,6 +37,7 @@ static APPENDONLY: OnceLock<String> = OnceLock::new();
 static APPENDDIRNAME: OnceLock<String> = OnceLock::new();
 static APPENDFILENAME: OnceLock<String> = OnceLock::new();
 static APPENDFSYNC: OnceLock<String> = OnceLock::new();
+static AOF_FILE: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 
 struct Replica {
     writer: OwnedWriteHalf,
@@ -82,7 +84,34 @@ async fn propagate(bytes: &[u8]) {
     }
     *replicas = alive;
 }
+fn parse_incr_aof_from_manifest(content: &str) -> Option<String> {
+    let mut active = None;
+    for line in content.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        // Format: file <name> seq <num> type i
+        if parts.len() >= 6 && parts[0] == "file" && parts[4] == "type" && parts[5] == "i" {
+            active = Some(parts[1].to_string());
+        }
+    }
+    active
+}
+async fn append_to_aof(bytes: &[u8]) {
+    let Some(file_mutex) = AOF_FILE.get() else {
+        return;
+    };
 
+    let mut file = file_mutex.lock().await;
+    if file.write_all(bytes).is_ok() {
+        let fsync_always = APPENDFSYNC
+            .get()
+            .map(|v| v.eq_ignore_ascii_case("always"))
+            .unwrap_or(false);
+
+        if fsync_always {
+            let _ = file.sync_all();
+        }
+    }
+}
 /// Decodes one RESP array of bulk strings from `buf`, returning (Value, bytes_consumed).
 /// Returns `None` if `buf` doesn't contain a complete frame yet.
 fn decode_resp_command(buf: &[u8]) -> Option<(Value, usize)> {
@@ -209,22 +238,29 @@ async fn main() -> Result<()> {
     let _ = APPENDFSYNC.set(appendfsync);
 
     if appendonly.eq_ignore_ascii_case("yes") {
-            let aof_dir = Path::new(&dir).join(&appenddirname);
-            std::fs::create_dir_all(&aof_dir)?;
-    
-            let aof_filename = format!("{}.1.incr.aof", appendfilename);
-            let aof_path = aof_dir.join(&aof_filename);
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&aof_path)?;
-    
-            let manifest_path = aof_dir.join(format!("{}.manifest", appendfilename));
-            if !manifest_path.exists() {
-                let manifest_line = format!("file {} seq 1 type i\n", aof_filename);
-                std::fs::write(&manifest_path, manifest_line)?;
-            }
-        }
+        let aof_dir = Path::new(&dir).join(&appenddirname);
+        std::fs::create_dir_all(&aof_dir)?;
+
+        let manifest_path = aof_dir.join(format!("{}.manifest", appendfilename));
+        let aof_filename = if manifest_path.exists() {
+            let content = std::fs::read_to_string(&manifest_path)?;
+            parse_incr_aof_from_manifest(&content)
+                .unwrap_or_else(|| format!("{}.1.incr.aof", appendfilename))
+        } else {
+            let default_name = format!("{}.1.incr.aof", appendfilename);
+            let manifest_line = format!("file {} seq 1 type i\n", default_name);
+            std::fs::write(&manifest_path, manifest_line)?;
+            default_name
+        };
+
+        let aof_path = aof_dir.join(&aof_filename);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&aof_path)?;
+
+        let _ = AOF_FILE.set(Mutex::new(file));
+    }
 
     rdb::load_rdb(&dir, &dbfilename, &STORE);
 
@@ -480,6 +516,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         let should_propagate = is_write_command(&cmd);
                         let resp = execute_command(cmd).await;
                         if should_propagate {
+                            append_to_aof(&raw_cmd).await;
                             propagate(&raw_cmd).await;
                         }
                         resp
