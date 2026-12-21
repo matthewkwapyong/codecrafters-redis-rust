@@ -2,6 +2,7 @@ use anyhow::Result;
 use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Value, encode};
+use std::collections::HashSet;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
@@ -13,7 +14,6 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
-use std::collections::HashSet;
 
 mod command;
 mod rdb;
@@ -178,7 +178,16 @@ async fn replay_aof(aof_path: &Path) -> Result<()> {
 
     Ok(())
 }
-
+fn extract_command_name(val: &Value) -> Option<String> {
+    let Value::Array(items) = val else {
+        return None;
+    };
+    match items.first()? {
+        Value::Bulk(s) | Value::String(s) => Some(s.to_ascii_lowercase()),
+        Value::BufBulk(b) => std::str::from_utf8(b).ok().map(|s| s.to_ascii_lowercase()),
+        _ => None,
+    }
+}
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("Logs from your program will appear here!");
@@ -447,6 +456,29 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         // Decode all complete commands currently in `buf`
         while let Some((val, consumed)) = decode_resp_command(&buf) {
             let raw_cmd = buf.split_to(consumed);
+
+            if !subscribed_channels.is_empty() {
+                if let Some(cmd_name) = extract_command_name(&val) {
+                    let allowed = matches!(
+                        cmd_name.as_str(),
+                        "subscribe"
+                            | "unsubscribe"
+                            | "psubscribe"
+                            | "punsubscribe"
+                            | "ping"
+                            | "quit"
+                            | "reset"
+                    );
+                    if !allowed {
+                        let err = Value::Error(format!(
+                            "ERR Can't execute '{}': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context",
+                            cmd_name
+                        ));
+                        stream.write_all(&encode(&err)).await?;
+                        continue;
+                    }
+                }
+            }
 
             let resp = match Command::extract_command(val) {
                 Ok(command) => match command {
