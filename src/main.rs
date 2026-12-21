@@ -209,15 +209,22 @@ async fn main() -> Result<()> {
     let _ = APPENDFSYNC.set(appendfsync);
 
     if appendonly.eq_ignore_ascii_case("yes") {
-        let aof_dir = Path::new(&dir).join(&appenddirname);
-        std::fs::create_dir_all(aof_dir.clone())?;
-
-        let aof_path = aof_dir.join(format!("{}.1.incr.aof", appendfilename));
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&aof_path)?;
-    }
+            let aof_dir = Path::new(&dir).join(&appenddirname);
+            std::fs::create_dir_all(&aof_dir)?;
+    
+            let aof_filename = format!("{}.1.incr.aof", appendfilename);
+            let aof_path = aof_dir.join(&aof_filename);
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&aof_path)?;
+    
+            let manifest_path = aof_dir.join(format!("{}.manifest", appendfilename));
+            if !manifest_path.exists() {
+                let manifest_line = format!("file {} seq 1 type i\n", aof_filename);
+                std::fs::write(&manifest_path, manifest_line)?;
+            }
+        }
 
     rdb::load_rdb(&dir, &dbfilename, &STORE);
 
