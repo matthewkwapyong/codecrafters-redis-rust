@@ -57,6 +57,7 @@ pub enum Command {
     KEYS(String),
     SUBSCRIBE(String),
     PUBLISH(String, String),
+    UNSUBSCRIBE(Vec<String>),
 }
 
 impl Command {
@@ -409,6 +410,17 @@ impl Command {
                         })?;
 
                     Ok(Command::PUBLISH(channel, message))
+                }
+                "UNSUBSCRIBE" => {
+                    let channels: Vec<String> = args[1..]
+                        .iter()
+                        .filter_map(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .collect();
+
+                    Ok(Command::UNSUBSCRIBE(channels))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

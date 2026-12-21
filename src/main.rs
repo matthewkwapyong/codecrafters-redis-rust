@@ -2,6 +2,7 @@ use anyhow::Result;
 use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Value, encode};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
@@ -11,10 +12,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
-use std::collections::{HashMap, HashSet};
-use tokio::sync::mpsc::{self, UnboundedSender};
 
 mod command;
 mod rdb;
@@ -457,7 +457,6 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let mut subscribed_channels: HashSet<String> = HashSet::new();
     loop {
-        
         tokio::select! {
             res = stream.read_buf(&mut buf) => {
                 if res? == 0 {
@@ -602,6 +601,27 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             Value::BufBulk(channel.into_bytes()),
                             Value::Integer(subscribed_channels.len() as i64),
                         ])
+                    }
+                    UNSUBSCRIBE(channels) => {
+                        let targets = if channels.is_empty() {
+                            subscribed_channels.iter().cloned().collect::<Vec<_>>()
+                        } else {
+                            channels
+                        };
+
+                        for channel in targets {
+                            subscribed_channels.remove(&channel);
+                            if let Some(mut subs) = CHANNELS.get_mut(&channel) {
+                                subs.remove(&client_id);
+                            }
+                            let msg = Value::Array(vec![
+                                Value::BufBulk(b"unsubscribe".to_vec()),
+                                Value::BufBulk(channel.into_bytes()),
+                                Value::Integer(subscribed_channels.len() as i64),
+                            ]);
+                            stream.write_all(&encode(&msg)).await?;
+                        }
+                        continue;
                     }
                     cmd if in_multi => {
                         queue.push(cmd);
@@ -1244,7 +1264,7 @@ async fn execute_command(cmd: Command) -> Value {
 
             Value::Integer(count as i64)
         }
-        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) => unreachable!(),
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => unreachable!(),
     }
 }
 
