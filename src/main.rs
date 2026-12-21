@@ -1275,6 +1275,8 @@ async fn execute_command(cmd: Command) -> Value {
                     Value::Array(vec![
                         Value::BufBulk(b"flags".to_vec()),
                         Value::Array(vec![Value::BufBulk(b"nopass".to_vec())]),
+                        Value::BufBulk(b"passwords".to_vec()),
+                        Value::Array(vec![]),
                     ])
                 }
             }
