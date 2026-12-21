@@ -482,6 +482,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
 
             let resp = match Command::extract_command(val) {
                 Ok(command) => match command {
+                    PING if !subscribed_channels.is_empty() => Value::Array(vec![
+                        Value::BufBulk(b"pong".to_vec()),
+                        Value::BufBulk(Vec::new()),
+                    ]),
                     MULTI => {
                         in_multi = true;
                         queue.clear();
