@@ -58,6 +58,7 @@ pub enum Command {
     SUBSCRIBE(String),
     PUBLISH(String, String),
     UNSUBSCRIBE(Vec<String>),
+    ACL(String),
 }
 
 impl Command {
@@ -421,6 +422,17 @@ impl Command {
                         .collect();
 
                     Ok(Command::UNSUBSCRIBE(channels))
+                }
+                "ACL" => {
+                    let subcommand = args
+                        .get(1)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.to_ascii_uppercase()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'ACL' command"))?;
+                
+                    Ok(Command::ACL(subcommand))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

@@ -1264,6 +1264,13 @@ async fn execute_command(cmd: Command) -> Value {
 
             Value::Integer(count as i64)
         }
+        ACL(subcommand) => match subcommand.as_str() {
+                    "WHOAMI" => Value::BufBulk(b"default".to_vec()),
+                    _ => Value::Error(format!(
+                        "ERR unknown subcommand '{}'. Try ACL HELP.",
+                        subcommand
+                    )),
+                },
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => unreachable!(),
     }
 }
