@@ -550,6 +550,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let mut in_multi = false;
     let mut queue: Vec<Command> = Vec::new();
     let mut watched_keys: Vec<(Bytes, u64)> = Vec::new();
+    let mut authenticated_user: Option<String> = USERS
+        .get("default")
+        .filter(|user| user.nopass)
+        .map(|_| "default".to_string());
 
     let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -569,6 +573,15 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         // Decode all complete commands currently in `buf`
         while let Some((val, consumed)) = decode_resp_command(&buf) {
             let raw_cmd = buf.split_to(consumed);
+
+            if authenticated_user.is_none() {
+                let is_auth_cmd = matches!(extract_command_name(&val).as_deref(), Some("auth"));
+                if !is_auth_cmd {
+                    let err = Value::Error("NOAUTH Authentication required.".to_string());
+                    stream.write_all(&encode(&err)).await?;
+                    continue;
+                }
+            }
 
             if !subscribed_channels.is_empty() {
                 if let Some(cmd_name) = extract_command_name(&val) {
@@ -720,6 +733,29 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                             stream.write_all(&encode(&msg)).await?;
                         }
                         continue;
+                    }
+                    AUTH(username, password) => {
+                        let valid = USERS
+                            .get(&username)
+                            .map(|user| {
+                                user.nopass
+                                    || user.passwords.contains(&sha256_hex(password.as_bytes()))
+                            })
+                            .unwrap_or(false);
+
+                        if valid {
+                            authenticated_user = Some(username);
+                            Value::String("OK".to_string())
+                        } else {
+                            Value::Error(
+                                "WRONGPASS invalid username-password pair or user is disabled."
+                                    .to_string(),
+                            )
+                        }
+                    }
+                    ACL(ref subcommand, _) if subcommand == "WHOAMI" => {
+                        let username = authenticated_user.as_deref().unwrap_or("default");
+                        Value::BufBulk(username.as_bytes().to_vec())
                     }
                     cmd if in_multi => {
                         queue.push(cmd);
@@ -1394,53 +1430,14 @@ async fn execute_command(cmd: Command) -> Value {
                     Value::Array(passwords),
                 ])
             }
-            "SETUSER" => {
-                let Some(username) = sub_args.first() else {
-                    return Value::Error(
-                        "ERR wrong number of arguments for 'acl|setuser' command".to_string(),
-                    );
-                };
 
-                let mut user = USERS.entry(username.clone()).or_insert_with(|| User {
-                    nopass: false,
-                    passwords: Vec::new(),
-                });
-
-                for rule in &sub_args[1..] {
-                    if let Some(password) = rule.strip_prefix('>') {
-                        let hash = sha256_hex(password.as_bytes());
-                        user.nopass = false;
-                        if !user.passwords.contains(&hash) {
-                            user.passwords.push(hash);
-                        }
-                    }
-                }
-
-                // Use whichever variant in your Value enum encodes +OK\r\n
-                Value::String("OK".to_string())
-            }
             _ => Value::Error(format!(
                 "ERR unknown subcommand '{}'. Try ACL HELP.",
                 subcommand
             )),
         },
-        AUTH(username, password) => {
-            let valid = USERS
-                .get(&username)
-                .map(|user| {
-                    user.nopass || user.passwords.contains(&sha256_hex(password.as_bytes()))
-                })
-                .unwrap_or(false);
 
-            if valid {
-                Value::String("OK".to_string())
-            } else {
-                Value::Error(
-                    "WRONGPASS invalid username-password pair or user is disabled.".to_string(),
-                )
-            }
-        }
-        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => {
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) | AUTH(_,_) => {
             unreachable!()
         }
     }
