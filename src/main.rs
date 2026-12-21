@@ -2,7 +2,6 @@ use anyhow::Result;
 use bytes::{Buf, Bytes, BytesMut};
 use dashmap::DashMap;
 use resp::{Value, encode};
-use std::collections::HashSet;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
@@ -14,6 +13,8 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
+use std::collections::{HashMap, HashSet};
+use tokio::sync::mpsc::{self, UnboundedSender};
 
 mod command;
 mod rdb;
@@ -41,8 +42,8 @@ static APPENDFSYNC: OnceLock<String> = OnceLock::new();
 static AOF_FILE: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
 
 static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
-static CHANNELS: LazyLock<DashMap<String, HashSet<u64>>> = LazyLock::new(DashMap::new);
-
+static CHANNELS: LazyLock<DashMap<String, HashMap<u64, UnboundedSender<Vec<u8>>>>> =
+    LazyLock::new(DashMap::new);
 struct Replica {
     writer: OwnedWriteHalf,
     ack_offset: Arc<AtomicUsize>,
@@ -452,11 +453,24 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     let mut queue: Vec<Command> = Vec::new();
     let mut watched_keys: Vec<(Bytes, u64)> = Vec::new();
 
+    let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut subscribed_channels: HashSet<String> = HashSet::new();
     loop {
         if stream.read_buf(&mut buf).await? == 0 {
             break; // client closed connection
         }
-
+        tokio::select! {
+            res = stream.read_buf(&mut buf) => {
+                if res? == 0 {
+                    break; // client closed connection
+                }
+            }
+            Some(msg) = rx.recv() => {
+                stream.write_all(&msg).await?;
+                continue;
+            }
+        }
         // Decode all complete commands currently in `buf`
         while let Some((val, consumed)) = decode_resp_command(&buf) {
             let raw_cmd = buf.split_to(consumed);
@@ -584,7 +598,7 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         CHANNELS
                             .entry(channel.clone())
                             .or_default()
-                            .insert(client_id);
+                            .insert(client_id, tx.clone());
                         Value::Array(vec![
                             Value::BufBulk(b"subscribe".to_vec()),
                             Value::BufBulk(channel.into_bytes()),
@@ -1214,8 +1228,22 @@ async fn execute_command(cmd: Command) -> Value {
                 Value::Array(Vec::new())
             }
         }
-        PUBLISH(channel, _message) => {
-            let count = CHANNELS.get(&channel).map(|subs| subs.len()).unwrap_or(0);
+        PUBLISH(channel, message) => {
+            let payload = encode(&Value::Array(vec![
+                Value::BufBulk(b"message".to_vec()),
+                Value::BufBulk(channel.as_bytes().to_vec()),
+                Value::BufBulk(message.into_bytes()),
+            ]));
+
+            let count = if let Some(subs) = CHANNELS.get(&channel) {
+                for sender in subs.values() {
+                    let _ = sender.send(payload.clone());
+                }
+                subs.len()
+            } else {
+                0
+            };
+
             Value::Integer(count as i64)
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) => unreachable!(),
