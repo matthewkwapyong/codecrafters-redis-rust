@@ -211,6 +211,11 @@ async fn main() -> Result<()> {
     if appendonly.eq_ignore_ascii_case("yes") {
         let aof_dir = Path::new(&dir).join(&appenddirname);
         std::fs::create_dir_all(aof_dir)?;
+        let aof_path = aof_dir.join(format!("{}.1.incr.aof", appendfilename));
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&aof_path)?;
     }
 
     rdb::load_rdb(&dir, &dbfilename, &STORE);
