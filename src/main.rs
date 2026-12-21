@@ -13,6 +13,7 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep, timeout};
+use std::collections::HashSet;
 
 mod command;
 mod rdb;
@@ -432,7 +433,7 @@ async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>
 
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
-
+    let mut subscribed_channels: HashSet<String> = HashSet::new();
     let mut buf = BytesMut::with_capacity(4096);
     let mut in_multi = false;
     let mut queue: Vec<Command> = Vec::new();
@@ -537,6 +538,14 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                         });
 
                         return Ok(());
+                    }
+                    SUBSCRIBE(channel) => {
+                        subscribed_channels.insert(channel.clone());
+                        Value::Array(vec![
+                            Value::BufBulk(b"subscribe".to_vec()),
+                            Value::BufBulk(channel.into_bytes()),
+                            Value::Integer(subscribed_channels.len() as i64),
+                        ])
                     }
                     cmd if in_multi => {
                         queue.push(cmd);
@@ -1156,7 +1165,7 @@ async fn execute_command(cmd: Command) -> Value {
                 Value::Array(Vec::new())
             }
         }
-        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC => unreachable!(),
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) => unreachable!(),
     }
 }
 

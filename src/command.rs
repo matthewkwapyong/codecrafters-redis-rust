@@ -55,6 +55,7 @@ pub enum Command {
     },
     CONFIG(String),
     KEYS(String),
+    SUBSCRIBE(String),
 }
 
 impl Command {
@@ -371,6 +372,17 @@ impl Command {
                         })?;
 
                     Ok(Command::KEYS(pattern))
+                }
+                "SUBSCRIBE" => {
+                    let channel = args
+                        .get(1)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'SUBSCRIBE' command"))?;
+                
+                    Ok(Command::SUBSCRIBE(channel))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };
