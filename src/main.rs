@@ -31,6 +31,11 @@ static IS_SLAVE: OnceLock<bool> = OnceLock::new();
 static RDB_DIR: OnceLock<String> = OnceLock::new();
 static RDB_FILENAME: OnceLock<String> = OnceLock::new();
 
+static APPENDONLY: OnceLock<String> = OnceLock::new();
+static APPENDDIRNAME: OnceLock<String> = OnceLock::new();
+static APPENDFILENAME: OnceLock<String> = OnceLock::new();
+static APPENDFSYNC: OnceLock<String> = OnceLock::new();
+
 struct Replica {
     writer: OwnedWriteHalf,
     ack_offset: Arc<AtomicUsize>,
@@ -159,6 +164,15 @@ async fn main() -> Result<()> {
         }
         i += 1;
     }
+    let mut dir = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut dbfilename = String::new();
+
+    let _ = APPENDONLY.set("no".to_string());
+    let _ = APPENDDIRNAME.set("appendonlydir".to_string());
+    let _ = APPENDFILENAME.set("appendonly.aof".to_string());
+    let _ = APPENDFSYNC.set("everysec".to_string());
 
     let _ = IS_SLAVE.set(replicaof.is_some());
     let _ = RDB_DIR.set(dir.clone());
@@ -998,20 +1012,22 @@ async fn execute_command(cmd: Command) -> Value {
             Value::Integer(acked as i64)
         }
         CONFIG(param) => {
-            if param.eq_ignore_ascii_case("dir") {
-                let val = RDB_DIR.get().cloned().unwrap_or_default();
-                Value::Array(vec![
-                    Value::BufBulk(b"dir".to_vec()),
+            let value = match param.to_ascii_lowercase().as_str() {
+                "dir" => RDB_DIR.get().cloned(),
+                "dbfilename" => RDB_FILENAME.get().cloned(),
+                "appendonly" => APPENDONLY.get().cloned(),
+                "appenddirname" => APPENDDIRNAME.get().cloned(),
+                "appendfilename" => APPENDFILENAME.get().cloned(),
+                "appendfsync" => APPENDFSYNC.get().cloned(),
+                _ => None,
+            };
+
+            match value {
+                Some(val) => Value::Array(vec![
+                    Value::BufBulk(param.to_ascii_lowercase().into_bytes()),
                     Value::BufBulk(val.into_bytes()),
-                ])
-            } else if param.eq_ignore_ascii_case("dbfilename") {
-                let val = RDB_FILENAME.get().cloned().unwrap_or_default();
-                Value::Array(vec![
-                    Value::BufBulk(b"dbfilename".to_vec()),
-                    Value::BufBulk(val.into_bytes()),
-                ])
-            } else {
-                Value::Array(vec![])
+                ]),
+                None => Value::Array(vec![]),
             }
         }
         KEYS(pattern) => {
