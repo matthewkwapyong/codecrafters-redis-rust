@@ -1424,6 +1424,22 @@ async fn execute_command(cmd: Command) -> Value {
                 subcommand
             )),
         },
+        AUTH(username, password) => {
+            let valid = USERS
+                .get(&username)
+                .map(|user| {
+                    user.nopass || user.passwords.contains(&sha256_hex(password.as_bytes()))
+                })
+                .unwrap_or(false);
+
+            if valid {
+                Value::String("OK".to_string())
+            } else {
+                Value::Error(
+                    "WRONGPASS invalid username-password pair or user is disabled.".to_string(),
+                )
+            }
+        }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) => {
             unreachable!()
         }

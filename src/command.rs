@@ -58,7 +58,9 @@ pub enum Command {
     SUBSCRIBE(String),
     PUBLISH(String, String),
     UNSUBSCRIBE(Vec<String>),
-    ACL(String, Vec<String>),}
+    ACL(String, Vec<String>),
+    AUTH(String, String),
+}
 
 impl Command {
     pub fn extract_command(value: Value) -> Result<Command> {
@@ -443,7 +445,30 @@ impl Command {
 
                     Ok(Command::ACL(subcommand, sub_args))
                 }
-                
+                "AUTH" => {
+                    let username = args
+                        .get(1)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'AUTH' command")
+                        })?;
+
+                    let password = args
+                        .get(2)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'AUTH' command")
+                        })?;
+
+                    Ok(Command::AUTH(username, password))
+                }
+
                 _ => Err(anyhow::anyhow!("err")),
             };
             return a;
