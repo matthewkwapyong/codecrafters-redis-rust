@@ -406,8 +406,6 @@ async fn main() -> Result<()> {
 
     rdb::load_rdb(&dir, &dbfilename, &STORE);
 
-    let _ = IS_SLAVE.set(replicaof.is_some());
-
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), port)).await?;
 
     if let Some((master_host, master_port)) = replicaof {
@@ -545,6 +543,7 @@ async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
     let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let mut subscribed_channels: HashSet<String> = HashSet::new();
     let mut buf = BytesMut::with_capacity(4096);
     let mut in_multi = false;
@@ -555,9 +554,6 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
         .filter(|user| user.nopass)
         .map(|_| "default".to_string());
 
-    let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let mut subscribed_channels: HashSet<String> = HashSet::new();
     loop {
         tokio::select! {
             res = stream.read_buf(&mut buf) => {
@@ -1408,7 +1404,6 @@ async fn execute_command(cmd: Command) -> Value {
                 };
 
                 let Some(user) = USERS.get(username) else {
-                    // Use whichever variant in your Value enum encodes $-1\r\n
                     return Value::Null;
                 };
 
@@ -1430,14 +1425,38 @@ async fn execute_command(cmd: Command) -> Value {
                     Value::Array(passwords),
                 ])
             }
+            "SETUSER" => {
+                let Some(username) = sub_args.first() else {
+                    return Value::Error(
+                        "ERR wrong number of arguments for 'acl|setuser' command".to_string(),
+                    );
+                };
 
+                let mut user = USERS.entry(username.clone()).or_insert_with(|| User {
+                    nopass: false,
+                    passwords: Vec::new(),
+                });
+
+                for rule in &sub_args[1..] {
+                    if let Some(password) = rule.strip_prefix('>') {
+                        let hash = sha256_hex(password.as_bytes());
+                        user.nopass = false;
+                        if !user.passwords.contains(&hash) {
+                            user.passwords.push(hash);
+                        }
+                    }
+                }
+
+                Value::String("OK".to_string())
+            }
             _ => Value::Error(format!(
                 "ERR unknown subcommand '{}'. Try ACL HELP.",
                 subcommand
             )),
         },
 
-        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_) | AUTH(_,_) => {
+        MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) | UNSUBSCRIBE(_)
+        | AUTH(_, _) => {
             unreachable!()
         }
     }
