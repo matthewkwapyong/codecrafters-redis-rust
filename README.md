@@ -10,7 +10,6 @@ A Redis-compatible server implemented from scratch in Rust over TCP using Tokio 
 ├── your_program.sh          # CodeCrafters build/run launcher script
 └── src/
     ├── main.rs              # Startup lifecycle, TCP listener, request loop, RESP2 decoding,
-    │                        # command execution, pub/sub, replication, AOF, and ACL/SHA-256
     ├── command.rs           # Command enum and RESP-to-Command parser (Command::extract_command)
     └── rdb.rs               # RDB binary snapshot loader (rdb::load_rdb)
 ```
