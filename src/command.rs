@@ -56,6 +56,7 @@ pub enum Command {
     CONFIG(String),
     KEYS(String),
     SUBSCRIBE(String),
+    PUBLISH(String, String),
 }
 
 impl Command {
@@ -380,9 +381,34 @@ impl Command {
                             Value::Bulk(s) | Value::String(s) => Some(s.clone()),
                             _ => None,
                         })
-                        .ok_or_else(|| anyhow!("ERR wrong number of arguments for 'SUBSCRIBE' command"))?;
-                
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'SUBSCRIBE' command")
+                        })?;
+
                     Ok(Command::SUBSCRIBE(channel))
+                }
+                "PUBLISH" => {
+                    let channel = args
+                        .get(1)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'PUBLISH' command")
+                        })?;
+
+                    let message = args
+                        .get(2)
+                        .and_then(|v| match v {
+                            Value::Bulk(s) | Value::String(s) => Some(s.clone()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("ERR wrong number of arguments for 'PUBLISH' command")
+                        })?;
+
+                    Ok(Command::PUBLISH(channel, message))
                 }
                 _ => Err(anyhow::anyhow!("err")),
             };

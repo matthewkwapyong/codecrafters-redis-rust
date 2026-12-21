@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,6 +39,9 @@ static APPENDDIRNAME: OnceLock<String> = OnceLock::new();
 static APPENDFILENAME: OnceLock<String> = OnceLock::new();
 static APPENDFSYNC: OnceLock<String> = OnceLock::new();
 static AOF_FILE: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+
+static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
+static CHANNELS: LazyLock<DashMap<String, HashSet<u64>>> = LazyLock::new(DashMap::new);
 
 struct Replica {
     writer: OwnedWriteHalf,
@@ -442,6 +445,7 @@ async fn read_line(stream: &mut TcpStream, buf: &mut BytesMut) -> Result<Vec<u8>
 
 async fn handle_connection(mut stream: TcpStream) -> Result<()> {
     println!("accepted new connection");
+    let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
     let mut subscribed_channels: HashSet<String> = HashSet::new();
     let mut buf = BytesMut::with_capacity(4096);
     let mut in_multi = false;
@@ -577,6 +581,10 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
                     }
                     SUBSCRIBE(channel) => {
                         subscribed_channels.insert(channel.clone());
+                        CHANNELS
+                            .entry(channel.clone())
+                            .or_default()
+                            .insert(client_id);
                         Value::Array(vec![
                             Value::BufBulk(b"subscribe".to_vec()),
                             Value::BufBulk(channel.into_bytes()),
@@ -605,6 +613,11 @@ async fn handle_connection(mut stream: TcpStream) -> Result<()> {
             };
 
             stream.write_all(&encode(&resp)).await?;
+        }
+    }
+    for channel in subscribed_channels {
+        if let Some(mut subs) = CHANNELS.get_mut(&channel) {
+            subs.remove(&client_id);
         }
     }
 
@@ -1200,6 +1213,10 @@ async fn execute_command(cmd: Command) -> Value {
             } else {
                 Value::Array(Vec::new())
             }
+        }
+        PUBLISH(channel, _message) => {
+            let count = CHANNELS.get(&channel).map(|subs| subs.len()).unwrap_or(0);
+            Value::Integer(count as i64)
         }
         MULTI | EXEC | DISCARD | WATCH(_) | UNWATCH | PSYNC | SUBSCRIBE(_) => unreachable!(),
     }
